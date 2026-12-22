@@ -151,7 +151,7 @@ jobs:
       - name: Собрать прошлую сборку (Build 11) для проверки обновления поверх
         uses: actions/checkout@v6
         with:
-          ref: build-11
+          ref: 0f32e354a10a43148f0002b1229b104c12ea40d4   # коммит Build 11
           path: old
 
       - name: Собрать APK прошлой сборки для эмулятора
