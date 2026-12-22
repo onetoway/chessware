@@ -10,11 +10,10 @@ android {
         applicationId = "com.khaos.maiachess"
         minSdk = 26
         targetSdk = 36
-        // номер сборки из GitHub Actions: видно, какая версия стоит на телефоне
-        // +11: в этом репозитории счётчик запусков начат заново, а на телефоне уже стоит сборка 11
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt()?.plus(11) ?: 2
-        versionCode = build
-        versionName = "2.0.$build"
+        // Build 12: фиксированный код для одинаковой версии тестовой и релизной APK.
+        // Следующий релиз должен вручную увеличить versionCode.
+        versionCode = 13
+        versionName = "2.0.12"
         // только 64-битные телефоны, чтобы не раздувать APK; CI добавляет x86_64 для эмулятора
         ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a").split(",") }
     }
