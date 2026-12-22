@@ -17,11 +17,30 @@ const shot = name => {
 const size = sel => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()`);
 const square = ([w, h]) => w >= 200 && Math.abs(w - h) <= 2;
 const loaded = sel => evaluate(`Promise.all([...document.querySelectorAll(${JSON.stringify(sel)})].map(i => i.decode().then(() => i.naturalWidth > 0, () => false))).then(a => ({ n: a.length, bad: a.filter(x => !x).length }))`, { wait: true });
-/** Нажимает элемент и ждёт, пока все картинки доски просмотра готовы к показу; возвращает миллисекунды. */
-const timed = sel => evaluate(`(async () => { const t = performance.now(); document.querySelector(${JSON.stringify(sel)}).click();
-  await Promise.all([...document.querySelectorAll('#lookboard img')].map(i => i.decode()));
-  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  return Math.round(performance.now() - t); })()`, { wait: true, timeout: 30000 });
+/** Нажимает элемент и ждёт, пока 32 картинки доски просмотра стабильно готовы к показу; возвращает миллисекунды. */
+const timed = sel => evaluate(`(async () => {
+  const t = performance.now();
+  document.querySelector(${JSON.stringify(sel)}).click();
+  await new Promise((resolve, reject) => {
+    const deadline = performance.now() + 30000;
+    const ready = () => {
+      const imgs = [...document.querySelectorAll('#lookboard img')];
+      if (imgs.length === 32 && imgs.every(i => i.complete && i.naturalWidth > 0)) {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const stable = [...document.querySelectorAll('#lookboard img')];
+          if (stable.length === 32 && stable.every(i => i.complete && i.naturalWidth > 0)) resolve();
+          else ready();
+        }));
+      } else if (performance.now() >= deadline) {
+        reject(new Error('Доска просмотра: 32 изображения не загрузились за 30 секунд'));
+      } else {
+        setTimeout(ready, 25);
+      }
+    };
+    ready();
+  });
+  return Math.round(performance.now() - t);
+})()`, { wait: true, timeout: 30000 });
 const openLook = async () => { await click('#screen [data-go=settings]'); await click('#modal [data-k=look]'); };
 
 async function main() {
