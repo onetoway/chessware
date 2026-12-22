@@ -1,0 +1,136 @@
+"""Измерительный аудит интерфейса: размеры нажимаемых элементов, обрезанный текст, выход за экран.
+
+    python3 tools/web/ux_audit.py           # DevServer уже слушает 127.0.0.1:8765
+Печатает находки; код возврата 1, если есть находки уровня «ошибка».
+Размеры: пять телефонных портретных, плюс широкий планшет и альбомная ориентация (Android 16 на
+экранах от 600 dp игнорирует запрет поворота).
+"""
+import json
+import os
+import sys
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault('URL', 'http://127.0.0.1:8765/')
+
+# e2e.py выполняет проверки при импорте, поэтому берём только то, что нужно, из его текста
+SRC = open(os.path.join(os.path.dirname(__file__), 'e2e.py'), encoding='utf-8').read()
+BRIDGE = SRC.split('BRIDGE = r"""')[1].split('"""')[0]
+URL = os.environ['URL']
+
+SIZES = [(320, 568), (360, 640), (390, 844), (412, 915), (768, 1024), (844, 390), (1024, 768)]
+MIN_TARGET = 40          # px: минимум для нажимаемого элемента (рекомендация Android 48 dp, берём с запасом на плотность)
+
+MEASURE = r"""
+() => {
+  const out = { overflowX: document.documentElement.scrollWidth > innerWidth + 1, small: [], outside: [], clipped: [] };
+  const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]'); };
+  const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').join('.') : '')
+    + (e.dataset && e.dataset.go ? '[go=' + e.dataset.go + (e.dataset.v ? ':' + e.dataset.v : '') + ']' : '');
+  for (const e of document.querySelectorAll('button, input, textarea, [data-go]')) {
+    if (!vis(e) || e.closest('.hero') || e.matches('.sq')) continue;
+    const r = e.getBoundingClientRect();
+    if (e.matches('.retry')) continue;   // низкая строка, область нажатия расширена ::after до 46 px
+    if (e.matches('.pal') && innerWidth < 360) continue;   // плотная палитра 7×2: на 320 px клетка 35 px, осознанно
+    if (Math.min(r.width, r.height) < %d) out.small.push({ el: name(e), w: Math.round(r.width), h: Math.round(r.height), text: (e.innerText || e.getAttribute('aria-label') || '').slice(0, 20) });
+  }
+  for (const e of document.querySelectorAll('body *')) {
+    if (!vis(e) || e.closest('.hero') || e.matches('.pc, .slide')) continue;
+    const r = e.getBoundingClientRect();
+    if (r.right > innerWidth + 1 || r.left < -1) out.outside.push(name(e));
+    const s = getComputedStyle(e);
+    if (e.children.length === 0 && e.innerText && e.scrollWidth > e.clientWidth + 1 && s.overflow !== 'visible') out.clipped.push(name(e) + ' «' + e.innerText.slice(0, 24) + '»');
+  }
+  out.small = out.small.slice(0, 12); out.outside = [...new Set(out.outside)].slice(0, 8); out.clipped = [...new Set(out.clipped)].slice(0, 8);
+  return out;
+}
+""" % MIN_TARGET
+
+findings = []
+
+
+def measure(page, size, where):
+    m = page.evaluate(MEASURE)
+    label = f'{size[0]}x{size[1]} {where}'
+    if m['overflowX']:
+        findings.append(('ошибка', label, 'горизонтальная прокрутка'))
+    for key, title, level in [('small', 'мелкий элемент', 'ошибка'), ('outside', 'вылезает за экран', 'ошибка'),
+                              ('clipped', 'обрезанный текст', 'замечание')]:
+        for item in m[key]:
+            findings.append((level, label, f'{title}: {json.dumps(item, ensure_ascii=False)}'))
+
+
+def run(browser, size):
+    ctx = browser.new_context(viewport={'width': size[0], 'height': size[1]})
+    page = ctx.new_page()
+    page.add_init_script(BRIDGE)
+    page.goto(URL)
+    page.evaluate("localStorage.clear()")
+    long_name = [{'id': 1, 'number': 1, 'moves': ['e2e4', 'e7e5'], 'humanWhite': True, 'elo': 2600, 'style': 'experimental',
+                  'result': 'loss', 'reason': 'time_material', 'time': '180 + 180', 'base': 10800, 'inc': 180, 'fen': ''},
+                 {'id': 2, 'number': 2, 'moves': ['e2e4'], 'humanWhite': True, 'elo': 600, 'mode': 'local', 'result': 'win',
+                  'reason': 'resign', 'time': '3 + 2', 'base': 180, 'inc': 2, 'fen': ''}]
+    page.evaluate('h => localStorage.setItem("history", JSON.stringify(h))', long_name)
+    page.reload()
+    click = lambda sel: page.locator(sel).first.click()
+    measure(page, size, 'главная')
+    click('[data-go=setup]')
+    measure(page, size, 'настройка против Maia')
+    click('[data-go=time][data-v=custom]')
+    measure(page, size, 'настройка: свой контроль')
+    click('[data-go=mode][data-v=local]')
+    click('[data-go=handoff]')
+    measure(page, size, 'настройка вдвоём')
+    click('[data-go=editor]')
+    measure(page, size, 'редактор')
+    page.locator('[data-go=clear]').click()
+    measure(page, size, 'редактор: пустая доска')
+    page.locator('[data-go=back]').click()
+    click('[data-go=fen]')
+    measure(page, size, 'окно FEN')
+    page.locator('#modal [data-a=cancel]').click()
+    click('[data-go=start]')
+    measure(page, size, 'партия вдвоём')
+    page.locator('#board [data-s="12"]').click()
+    page.locator('#board [data-s="28"]').click()
+    measure(page, size, 'передача устройства')
+    page.locator('#ready').click()
+    click('[data-go=menu]')
+    measure(page, size, 'меню партии')
+    page.locator('#modal [data-a=close]').click()
+    click('[data-go=end]')
+    measure(page, size, 'кто сдаётся')
+    page.locator('#modal [data-a=white]').click()
+    page.wait_for_timeout(600)
+    measure(page, size, 'итоги вдвоём')
+    page.locator('#modal [data-a=pgn]').click()
+    measure(page, size, 'окно PGN')
+    page.locator('#modal [data-a=close]').click()
+    page.locator('#modal [data-a=home]').count() and page.locator('#modal [data-a=home]').click()
+    page.evaluate("App.back()")
+    click('[data-go=history]')
+    measure(page, size, 'история')
+    page.locator('[data-go=open]').first.click()
+    measure(page, size, 'просмотр партии')
+    ctx.close()
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch()
+    for size in SIZES:
+        try:
+            run(browser, size)
+        except Exception as e:
+            findings.append(('ошибка', f'{size[0]}x{size[1]}', f'сценарий оборвался: {str(e)[:300]}'))
+    browser.close()
+
+seen = set()
+for level, where, what in findings:
+    line = f'{level:9} {where}: {what}'
+    if line not in seen:
+        seen.add(line)
+        print(line)
+print(f'\nнаходок: {len(seen)}, из них ошибок: {sum(1 for l in seen if l.startswith("ошибка"))}')
+sys.exit(1 if any(l.startswith('ошибка') for l in seen) else 0)

@@ -1,0 +1,9 @@
+app/src/main/assets/*.onnx
+build/
+.gradle/
+local.properties
+__pycache__/
+
+# ключ подписи не хранится в репозитории
+*.keystore
+*.jks
