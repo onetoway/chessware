@@ -1,0 +1,187 @@
+name: Checks
+
+# Все проверки в одном месте: build.yml (main) и test.yml (остальные ветки) только вызывают этот файл.
+on:
+  workflow_call:
+
+env:
+  MODEL_URL: https://huggingface.co/bqrio/maia3-onnx/resolve/923df9a2e9396b54a09b168bb858ebbd5e5b76bc/maia3-79m.fp16.onnx
+  ORT_JAR_URL: https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.28.0/onnxruntime-1.28.0.jar
+
+jobs:
+  build:
+    name: Правила, интерфейс, APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Ключ подписи (из секрета репозитория, в коде его нет)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/debug.keystore
+            keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey > /dev/null
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            # чужим веткам секрет не выдаётся: разовый ключ, только чтобы пройти проверки
+            keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Pull Request"
+          else
+            echo "::error::Нет секрета KEYSTORE_B64: без него APK не установится поверх прежнего"
+            exit 1
+          fi
+
+      - name: Скачать модель
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail --retry 3 -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          ls -l app/src/main/assets
+
+      - name: Тесты правил, SAN, PGN и FEN (Java)
+        run: |
+          SRC=app/src/main/java/com/khaos/maiachess
+          curl -L --fail --retry 3 -o /tmp/ort.jar "$ORT_JAR_URL"
+          javac -encoding UTF-8 -cp /tmp/ort.jar -d /tmp/out $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/Maia.java $SRC/Style.java $SRC/ModelFile.java $SRC/Thinker.java $SRC/StateStore.java tools/*.java
+          java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.ChessTest
+
+      - name: Сверка с python-chess
+        run: |
+          pip install python-chess
+          java -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.DiffGen 1 600 > /tmp/diff.jsonl
+          python3 tools/diff_check.py < /tmp/diff.jsonl
+          java -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.DiffGen 2 600 | python3 tools/diff_check.py
+
+      - name: Тесты часов и хранилища (Node)
+        run: node --test tools/web/unit.test.js tools/web/look.test.js
+
+      - name: Тесты интерфейса в браузере
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          javac -encoding UTF-8 -d /tmp/dev $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java tools/web/DevServer.java
+          java -cp /tmp/dev DevServer app/src/main/assets/web &
+          sleep 2
+          python3 tools/web/e2e.py
+          python3 tools/web/ux_audit.py
+        env:
+          SRC: app/src/main/java/com/khaos/maiachess
+
+      - name: Проверка модели
+        run: java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.SmokeTest app/src/main/assets/maia3.onnx
+
+      - name: Характеры Maia на настоящей модели
+        run: java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.StyleReport app/src/main/assets/maia3.onnx
+
+      - name: Собрать APK
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  emulator:
+    # API 34: привычное поведение кнопки Назад; API 36: приложение целится в 36, там старый onBackPressed не вызывается
+    name: APK на эмуляторе (API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34, 36]
+    steps:
+      - name: Освободить место (образу эмулятора нужно около 7 ГБ)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Ключ подписи (из секрета репозитория, в коде его нет)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/debug.keystore
+            keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey > /dev/null
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            # чужим веткам секрет не выдаётся: разовый ключ, только чтобы пройти проверки
+            keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Pull Request"
+          else
+            echo "::error::Нет секрета KEYSTORE_B64: без него APK не установится поверх прежнего"
+            exit 1
+          fi
+
+      - name: Скачать модель
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail --retry 3 -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+
+      - name: Собрать APK для x86_64 (только для эмулятора)
+        run: gradle assembleDebug --no-daemon -Pabis=arm64-v8a,x86_64
+
+      - name: Собрать прошлую сборку (Build 11) для проверки обновления поверх
+        uses: actions/checkout@v6
+        with:
+          ref: build-11
+          path: old
+
+      - name: Собрать APK прошлой сборки для эмулятора
+        run: |
+          cp app/src/main/assets/maia3.onnx old/app/src/main/assets/
+          cp app/debug.keystore old/app/debug.keystore
+          GITHUB_RUN_NUMBER=1 gradle -p old assembleDebug --no-daemon -Pabis=x86_64
+          cp old/app/build/outputs/apk/debug/app-debug.apk /tmp/old.apk
+
+      - name: Включить KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Запустить приложение на эмуляторе
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disk-size: 4096M
+          disable-animations: true
+          script: bash tools/emulator/run.sh app/build/outputs/apk/debug/app-debug.apk /tmp/old.apk
+
+      - name: Снимки экрана с эмулятора
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: screens-api${{ matrix.api }}
+          path: /tmp/emu-shots
+          retention-days: 7
+          if-no-files-found: ignore

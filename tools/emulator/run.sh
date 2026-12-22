@@ -30,6 +30,17 @@ node tools/emulator/android_test.js || STATUS=1
 echo "=== надёжность: смерть процесса, часы, повторные падения WebView, память в фоне, Назад при двух видах навигации"
 node tools/emulator/reliability_test.js || STATUS=1
 
+echo "=== Build 12: название приложения в APK, внешний вид, наборы фигур и доски, лицензии"
+AAPT=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+if [ -n "$AAPT" ]; then
+  LABEL=$("$AAPT" dump badging "$APK" | grep "^application-label:")
+  if [ "$LABEL" = "application-label:'Chessware'" ]; then echo "ok   название приложения в APK: Chessware"; else echo "FAIL название приложения в APK: $LABEL"; STATUS=1; fi
+else
+  echo "НЕ ПРОВЕРЕНО название в APK: в образе нет aapt2"
+fi
+start_app || exit 1
+node tools/emulator/look_test.js || STATUS=1
+
 adb logcat -d -s AndroidRuntime:E DEBUG:F libc:F | grep -v '^--------- beginning' > /tmp/crash.log
 if [ -s /tmp/crash.log ]; then echo "--- падения в logcat"; tail -60 /tmp/crash.log; STATUS=1; fi
 
@@ -58,8 +69,8 @@ if [ -n "$OLD" ]; then
   start_app || exit 1
   node tools/emulator/update_test.js verify || STATUS=1
 
-  echo "=== сравнение скорости и памяти: Build 10 и Build 11 по очереди на одном эмуляторе"
-  node tools/emulator/perf_compare.js "build10=$OLD" "build11=$APK" 3 || STATUS=1
+  echo "=== сравнение скорости и памяти: Build 11 и Build 12 по очереди на одном эмуляторе"
+  node tools/emulator/perf_compare.js "build11=$OLD" "build12=$APK" 3 || STATUS=1
 fi
 
 if [ "$STATUS" -ne 0 ]; then

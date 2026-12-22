@@ -5,6 +5,7 @@
  * Формат Build 7 читается как есть, новые поля необязательны.
  */
 (function (root) {
+  const Look = typeof module !== 'undefined' ? require('./look.js') : root.Look;
   const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
   const RESULTS = ['win', 'loss', 'draw'];
   const REASONS = ['checkmate', 'resign', 'time', 'time_material', 'stalemate', 'repetition', 'fifty_moves', 'material', 'abandoned'];
@@ -73,6 +74,9 @@
       mode: p.mode === 'local' ? 'local' : 'maia',
       style: STYLES.includes(p.style) ? p.style : 'balanced',
       handoff: p.handoff === true,
+      // Build 12: вид фигур и доски; нет поля или чужое значение - как в Build 11
+      pieces: Look.validPieces(p.pieces) ? p.pieces : Look.DEFAULT_PIECES,
+      board: Look.validBoard(p.board) ? p.board : Look.DEFAULT_BOARD,
       custom: { minutes: num(custom.minutes, 2), inc: num(custom.inc, 1) }
     };
   }

@@ -1,0 +1,12 @@
+name: Test
+
+# Все ветки, кроме main: полный набор проверок без релиза.
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit

@@ -1,0 +1,33 @@
+name: Build APK
+
+# Только main: номер релиза build-N = номер запуска этого файла + 11 (сборки 1-11 были в прежнем репозитории).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: apk
+
+      - name: Выложить APK в Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app-debug.apk chessware.apk
+          N=$(( ${{ github.run_number }} + 11 ))   # тот же номер, что versionCode
+          gh release create "build-$N" chessware.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Chessware, сборка $N" \
+            --notes "Скачайте chessware.apk и установите на телефон."

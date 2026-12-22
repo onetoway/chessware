@@ -67,13 +67,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .nav button{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#c4c4c4;padding:6px 0}
 
 .board{position:relative;width:min(100%,calc(100vh - 283px));aspect-ratio:1;margin:0 auto;flex:none;container-type:inline-size}
-.sq{position:absolute;width:12.5%;height:12.5%;background:#6b6b6b}
-.sq.l{background:#9e9e9e}
-.sq.hl{background:#647788}
-.sq.l.hl{background:#8395a6}
-.sq.check{background:radial-gradient(circle,#e04040 0%,#c23b3b 45%,transparent 78%),#6b6b6b}
-.sq i{position:absolute;font-style:normal;font-weight:700;font-size:2.8cqw;line-height:1;color:#c6c6c6}
-.sq.l i{color:#454545}
+.sq{position:absolute;width:12.5%;height:12.5%;background:var(--sq-tex,none),var(--sq-d,#6b6b6b)}
+.sq.l{background:var(--sq-tex,none),var(--sq-l,#9e9e9e)}
+.sq.hl{background:var(--sq-tex,none),var(--sq-hd,#647788)}
+.sq.l.hl{background:var(--sq-tex,none),var(--sq-hl,#8395a6)}
+.sq.check{background:radial-gradient(circle,#e04040 0%,#c23b3b 45%,transparent 78%),var(--sq-d,#6b6b6b)}
+.sq i{position:absolute;font-style:normal;font-weight:700;font-size:2.8cqw;line-height:1;color:var(--sq-cd,#c6c6c6)}
+.sq.l i{color:var(--sq-cl,#454545)}
 .sq i.r{left:5%;top:7%}
 .sq i.f{right:6%;bottom:5%}
 .sq.dot::after{content:"";position:absolute;inset:34%;border-radius:50%;background:#0004}
@@ -112,6 +112,7 @@ textarea[readonly]{word-break:normal;white-space:pre-wrap}
 .stepper input{width:64px;height:42px;background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--text);font:700 17px Roboto,system-ui,sans-serif;text-align:center;-moz-appearance:textfield;appearance:textfield}
 .stepper input::-webkit-inner-spin-button{-webkit-appearance:none}
 .board.preview{width:min(100%,260px)}
+#modal .board.preview{width:100%;max-width:320px;margin:0 auto}
 .err{color:#e07070;font-size:14px}
 .err:empty{display:none}
 .box .big{font-size:30px}
@@ -169,3 +170,33 @@ textarea[readonly]{word-break:normal;white-space:pre-wrap}
 .chip{min-height:44px}
 input[type=range]{height:44px}
 .status{overflow-wrap:anywhere}
+
+/* Build 12: окно «Внешний вид», «О приложении», «Лицензии» */
+#modal .box.wide{max-width:380px;text-align:left;padding:20px 14px}
+#modal .box.wide h2{text-align:center}
+.box h3{font-size:15px;color:var(--mute);font-weight:700;margin-top:4px}
+.box .fine{font-size:13px}
+.picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pick{background:var(--card-on);border-radius:14px;padding:8px;display:grid;gap:6px;align-content:start;text-align:center;border:2px solid transparent}
+.pick.on{border-color:var(--accent);background:#4a4a4a}
+.pick b{font-size:14px}
+.pick .strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#7a7a7a;border-radius:8px;padding:2px}
+.pick .strip img{width:100%;height:auto;object-fit:contain;display:block;min-width:0}
+.pick .thumb{display:block;padding-top:50%;border-radius:8px;background-image:var(--sq-tex,none),conic-gradient(var(--sq-d) 25%,var(--sq-l) 0 50%,var(--sq-d) 0 75%,var(--sq-l) 0);background-size:auto,25% 50%}
+.lics{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.lic{background:var(--card-on);border-radius:12px;padding:10px 12px}
+.lic summary{display:flex;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}
+.lic summary span{color:var(--mute);font-size:13px;flex:none}
+.lic p{color:var(--mute);font-size:13px;margin-top:6px;word-break:break-word}
+.lic pre{white-space:pre-wrap;word-break:break-word;font:11px/1.4 monospace;color:#bbb;max-height:220px;overflow:auto;margin-top:8px;user-select:text;-webkit-user-select:text}
+
+/* Старые WebView (Android 11 без обновлений, Chromium 83) не знают aspect-ratio, inset и cqw: без этого доска схлопывается в ноль */
+#modal,#handoff{top:0;right:0;bottom:0;left:0}
+.sq.dot::after{top:34%;right:34%;bottom:34%;left:34%}
+.sq.ring::after{top:3%;right:3%;bottom:3%;left:3%}
+@supports not (aspect-ratio:1){
+  .board::before,.hero .plane::before{content:"";display:block;padding-top:100%}
+  .hero::before{content:"";display:block;padding-top:56.25%}
+  .sq i{font-size:9px}
+  .sq.ring::after{border-width:3px}
+}

@@ -11,7 +11,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // номер сборки из GitHub Actions: видно, какая версия стоит на телефоне
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 2
+        // +11: в этом репозитории счётчик запусков начат заново, а на телефоне уже стоит сборка 11
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt()?.plus(11) ?: 2
         versionCode = build
         versionName = "2.0.$build"
         // только 64-битные телефоны, чтобы не раздувать APK; CI добавляет x86_64 для эмулятора

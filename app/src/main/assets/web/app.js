@@ -29,7 +29,14 @@
   const screen = document.getElementById('screen');
   const modal = document.getElementById('modal');
   const icon = n => `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[n]}"/></svg>`;
-  const piece = c => `pieces/${c === c.toUpperCase() ? 'w' : 'b'}${c.toUpperCase()}.svg`;
+  const piece = c => Look.pieceUrl(prefs.pieces, c);
+  /** Все картинки фигур помечены data-pc: при смене набора меняется только src, экран не пересобирается. */
+  const pieceImg = c => `<img src="${piece(c)}" data-pc="${c}" alt="">`;
+  function refreshPieces() { document.querySelectorAll('img[data-pc]').forEach(i => { i.src = piece(i.dataset.pc); }); }
+  function applyBoard() {
+    const vars = Look.boardVars(prefs.board);
+    for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+  }
   const info = (fen, moves) => JSON.parse(window.Android.info(fen || '', moves.join(' ')));
   const square = name => (name.charCodeAt(0) - 97) + 8 * (name.charCodeAt(1) - 49);
   const startWhite = g => !g.fen || g.fen.split(' ')[1] === 'w';
@@ -81,8 +88,8 @@
   // ---------- общие куски ----------
 
   /** data-a закрывает окно и выполняет действие, data-k выполняет, оставляя окно открытым. */
-  function openModal(html, actions, dismissible = true) {
-    modal.innerHTML = `<div class="box">${html}</div>`;
+  function openModal(html, actions, dismissible = true, cls = '') {
+    modal.innerHTML = `<div class="box ${cls}">${html}</div>`;
     modal.dataset.dismissible = dismissible ? '1' : '';
     modal.hidden = false;
     modal.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { closeModal(); actions[b.dataset.a](); });
@@ -105,9 +112,82 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
   }
 
-  function soundModal() {
-    openModal(`<h2>Настройки</h2><button class="flat" data-a="toggle">Звук: ${prefs.sound ? 'включён' : 'выключен'}</button><button class="primary" data-a="ok">Готово</button>`,
-      { toggle: () => { prefs.sound = !prefs.sound; savePrefs(); soundModal(); }, ok: () => {} });
+  const APP_NAME = 'Chessware';
+
+  function settingsModal() {
+    openModal(`<h2>Настройки</h2><button class="flat" data-a="toggle">Звук: ${prefs.sound ? 'включён' : 'выключен'}</button>
+      <button class="flat" data-k="look">Внешний вид</button><button class="flat" data-k="about">О приложении</button>
+      <button class="primary" data-a="ok">Готово</button>`,
+      { toggle: () => { prefs.sound = !prefs.sound; savePrefs(); settingsModal(); }, look: appearanceSheet, about: aboutSheet, ok: () => {} });
+  }
+
+  /** Внешний вид открывается поверх текущего экрана: партия, часы и Maia не трогаются, меняются только картинки и цвета. */
+  function appearanceSheet() {
+    const strip = id => ['K', 'Q', 'N', 'P', 'k', 'q', 'n', 'p'].map(c => `<img src="${Look.pieceUrl(id, c)}" alt="">`).join('');
+    const sets = Look.PIECE_SETS.map(p => `<button class="pick ${p.id === prefs.pieces ? 'on' : ''}" data-k="set" data-v="${p.id}" aria-pressed="${p.id === prefs.pieces}"><span class="strip">${strip(p.id)}</span><b>${p.name}</b></button>`).join('');
+    const boards = Look.BOARDS.map(b => {
+      const vars = Look.boardVars(b.id);
+      const style = Object.keys(vars).map(k => `${k}:${vars[k]}`).join(';');
+      return `<button class="pick ${b.id === prefs.board ? 'on' : ''}" data-k="bd" data-v="${b.id}" aria-pressed="${b.id === prefs.board}"><span class="thumb" style="${style}"></span><b>${b.name}</b></button>`;
+    }).join('');
+    openModal(`<h2>Внешний вид</h2><div class="board preview" id="lookboard"></div>
+      <h3>Фигуры</h3><div class="picks" id="lookpieces">${sets}</div>
+      <h3>Доска</h3><div class="picks" id="lookboards">${boards}</div>
+      <button class="flat" data-k="back">Назад</button><button class="primary" data-a="ok">Готово</button>`,
+      {
+        set: b => choose('pieces', b.dataset.v, '#lookpieces'),
+        bd: b => choose('board', b.dataset.v, '#lookboards'),
+        back: settingsModal, ok: () => {}
+      }, true, 'wide');
+    // просмотр: готовая позиция со всеми видами фигур, партию и Maia он не касается
+    drawBoard(document.getElementById('lookboard'), Look.fenBoard(Look.PREVIEW_FEN), false, Look.PREVIEW_MOVE, false, { selected: -1, check: -1, targets: [] });
+  }
+
+  function choose(key, id, list) {
+    if (!(key === 'pieces' ? Look.validPieces(id) : Look.validBoard(id))) return;
+    prefs[key] = id;
+    savePrefs();
+    if (key === 'pieces') refreshPieces(); else applyBoard();
+    document.querySelectorAll(`${list} .pick`).forEach(p => {
+      const on = p.dataset.v === id;
+      p.classList.toggle('on', on);
+      p.setAttribute('aria-pressed', on);
+    });
+  }
+
+  function aboutSheet() {
+    openModal(`<h2>${APP_NAME}</h2><p>Шахматы против нейросети Maia 3 79M, без интернета.</p>
+      <p class="fine">Движок: Maia 3 79M (CSSLab), лицензия AGPL-3.0</p>
+      <button class="flat" data-k="licenses">Лицензии</button><button class="flat" data-k="back">Назад</button><button class="primary" data-a="ok">Готово</button>`,
+      { licenses: licensesSheet, back: settingsModal, ok: () => {} });
+  }
+
+  /** Тексты лицензий тяжёлые, поэтому licenses.js подгружается только здесь. */
+  function withLicenseTexts(done) {
+    if (window.LicenseTexts) return done();
+    const el = document.createElement('script');
+    el.src = 'licenses.js';
+    el.onload = done;
+    el.onerror = () => { window.LicenseTexts = {}; done(); };
+    document.head.appendChild(el);
+  }
+
+  function licensesSheet() {
+    withLicenseTexts(() => {
+      const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      const entry = (name, author, license, source, text) => `<details class="lic"><summary><b>${esc(name)}</b><span>${esc(license)}</span></summary>
+        <p>Автор: ${esc(author)}</p><p>Источник: ${esc(source)}</p>
+        ${text ? `<pre>${esc(text)}</pre>` : ''}</details>`;
+      const texts = window.LicenseTexts || {};
+      const items = [
+        entry('Maia 3 79M (движок)', 'CSSLab; ONNX-конвертация bqrio', 'AGPL-3.0', 'https://github.com/CSSLab/maia3 , https://huggingface.co/bqrio/maia3-onnx', texts['AGPL-3.0']),
+        entry('Звуки', 'Enigmahack (набор sfx Lichess)', 'AGPL-3.0+', 'https://github.com/lichess-org/lila/tree/master/public/sound', texts['AGPL-3.0'])
+      ].concat(Look.PIECE_SETS.map(p => entry(`Фигуры: ${p.name}`, p.author, p.license, p.source, texts[p.license])));
+      openModal(`<h2>Лицензии</h2><p class="fine">Доски нарисованы цветом в самом приложении, отдельных лицензий не требуют.</p>
+        <div class="lics">${items.join('')}</div>
+        <button class="flat" data-k="back">Назад</button><button class="primary" data-a="ok">Готово</button>`,
+        { back: aboutSheet, ok: () => {} }, true, 'wide');
+    });
   }
 
   function bind(map) {
@@ -133,7 +213,7 @@
     const rows = ['rnbqkbnr', 'pppppppp', '', '', '', '', 'PPPPPPPP', 'RNBQKBNR'];
     let html = '';
     rows.forEach((row, r) => [...row].forEach((c, f) => {
-      html += `<img src="${piece(c)}" alt="" style="left:${f * 12.5}%;top:${r * 12.5}%">`;
+      html += `<img src="${piece(c)}" data-pc="${c}" alt="" style="left:${f * 12.5}%;top:${r * 12.5}%">`;
     }));
     return `<div class="hero"><div class="plane">${html}</div></div>`;
   }
@@ -141,15 +221,15 @@
   function renderHome() {
     const unfinished = game && !game.result;
     screen.innerHTML = `<div class="page">
-      <div class="top"><div class="logo">MAIA.<small>CHESS ENGINE</small></div><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
+      <div class="top"><div class="logo">Chessware<small>NEURAL CHESS · MAIA 3 79M</small></div><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
       <div><h1>Твоя следующая партия.</h1><p class="sub">Против Maia 3 или вдвоём.</p></div>
       ${heroBoard()}
-      ${unfinished ? `<button class="tile" data-go="resume"><span class="avatar"><img src="pieces/wN.svg" alt=""></span><span><b>Продолжить партию</b><span>${local(game) ? 'Вдвоём' : `${game.elo} Elo`} · ход ${Math.floor(game.moves.length / 2) + 1}</span></span></button>` : ''}
+      ${unfinished ? `<button class="tile" data-go="resume"><span class="avatar">${pieceImg('N')}</span><span><b>Продолжить партию</b><span>${local(game) ? 'Вдвоём' : `${game.elo} Elo`} · ход ${Math.floor(game.moves.length / 2) + 1}</span></span></button>` : ''}
       <button class="primary" data-go="setup">НОВАЯ ПАРТИЯ<small>Начать игру</small></button>
       <button class="tile" data-go="history">${icon('history')}<span><b>Последние партии</b><span>История игр</span></span></button>
-      <div class="foot">MAIA CHESS · PLAY YOUR GAME</div>
+      <div class="foot">CHESSWARE · PLAY YOUR GAME</div>
     </div>`;
-    bind({ settings: soundModal, resume: () => show('game'), setup: () => show('setup'), history: () => show('history') });
+    bind({ settings: settingsModal, resume: () => show('game'), setup: () => show('setup'), history: () => show('history') });
   }
 
   const customControl = () => Clock.custom(prefs.custom.minutes, prefs.custom.inc);
@@ -163,7 +243,7 @@
   }
 
   function renderSetup() {
-    const sides = [['w', 'Белые', '<img src="pieces/wK.svg" alt="">'], ['b', 'Чёрные', '<img src="pieces/bK.svg" alt="">'], ['r', 'Случайно', icon('dice')]];
+    const sides = [['w', 'Белые', pieceImg('K')], ['b', 'Чёрные', pieceImg('k')], ['r', 'Случайно', icon('dice')]];
     const control = customControl();
     const duo = prefs.mode === 'local';
     const position = setupFen
@@ -171,7 +251,7 @@
          <div class="pair"><button class="flat" data-go="editor">Редактор</button><button class="flat" data-go="fenReset">Обычная</button></div>`
       : '<div class="pair"><button class="flat" data-go="fen">Вставить FEN</button><button class="flat" data-go="editor">Собрать позицию</button></div>';
     const maiaPart = `<div class="card"><div class="row"><h2>Твой соперник</h2><span class="badge">OFFLINE</span></div>
-        <div class="opp"><span class="avatar"><img src="pieces/wN.svg" alt=""></span><span><b>MAIA 3</b><span>Neural chess engine · 79M</span></span></div></div>
+        <div class="opp"><span class="avatar">${pieceImg('N')}</span><span><b>MAIA 3</b><span>Neural chess engine · 79M</span></span></div></div>
       <h2>Выбери сторону</h2>
       <div class="grid3">${sides.map(([id, label, pic]) => `<button class="opt ${prefs.side === id ? 'on' : ''}" data-go="side" data-v="${id}">${pic}${label}</button>`).join('')}</div>
       <hr>
@@ -182,10 +262,10 @@
       <div class="grid2">${STYLES.map(([id, name]) => `<button class="opt ${prefs.style === id ? 'on' : ''}" data-go="style" data-v="${id}">${name}</button>`).join('')}</div>
       <p class="sub small" id="styleText">${STYLES.find(x => x[0] === prefs.style)[2]}</p>`;
     const duoPart = `<div class="card"><div class="row"><h2>Два игрока</h2><span class="badge">OFFLINE</span></div>
-        <div class="opp"><span class="avatar"><img src="pieces/wK.svg" alt=""></span><span><b>НА ОДНОМ УСТРОЙСТВЕ</b><span>Первый играет белыми, второй чёрными</span></span></div></div>
+        <div class="opp"><span class="avatar">${pieceImg('K')}</span><span><b>НА ОДНОМ УСТРОЙСТВЕ</b><span>Первый играет белыми, второй чёрными</span></span></div></div>
       <button class="opt toggle ${prefs.handoff ? 'on' : ''}" data-go="handoff"><b>Передача устройства</b><span id="handoffText">${prefs.handoff ? 'Включена: после хода нейтральный экран скрывает доску' : 'Выключена: доска остаётся на экране'}</span></button>`;
     screen.innerHTML = `<div class="page">
-      <div class="top"><button class="back" data-go="home">${icon('back')}Назад</button><span class="brand">MAIA CHESS</span><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
+      <div class="top"><button class="back" data-go="home">${icon('back')}Назад</button><span class="brand">CHESSWARE</span><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
       <div><h1>Новая партия.</h1><p class="sub">Настрой игру под себя.</p></div>
       <div class="seg" role="tablist"><button data-go="mode" data-v="maia" class="${duo ? '' : 'on'}">Против Maia</button><button data-go="mode" data-v="local" class="${duo ? 'on' : ''}">Вдвоём</button></div>
       ${duo ? duoPart : maiaPart}
@@ -225,7 +305,7 @@
       input.oninput = () => { if (input.value !== '') setCustom(input.dataset.key, input.value); };
       input.onchange = () => { input.value = prefs.custom[input.dataset.key]; };
     });
-    bind({ home: () => show('home'), settings: soundModal,
+    bind({ home: () => show('home'), settings: settingsModal,
       mode: b => { prefs.mode = b.dataset.v; savePrefs(); renderSetup(); },
       start: () => {
         const control = prefs.time === 'custom' ? customControl() : { base: TIMES[prefs.time][1], inc: TIMES[prefs.time][2] };
@@ -427,7 +507,7 @@
       duo ? 'Player 1' : r.humanWhite ? 'Player' : maia, duo ? 'Player 2' : r.humanWhite ? maia : 'Player', result,
       duo || r.humanWhite ? '' : String(r.elo), duo || !r.humanWhite ? '' : String(r.elo),
       r.base ? `${r.base}+${r.inc}` : '-', termination, duo ? '' : styleName(r.style));
-    return { text, name: `maia-chess-${day.replace(/\./g, '-')}-${r.number || 0}.pgn` };
+    return { text, name: `chessware-${day.replace(/\./g, '-')}-${r.number || 0}.pgn` };
   }
 
   function pgnModal(r) {
@@ -476,7 +556,7 @@
     if (chosen.length === 1) { play(chosen[0]); return; }
     if (chosen.length > 1) {
       const base = chosen[0].slice(0, 4);
-      openModal(`<h2>Превращение</h2><div class="promo">${['q', 'r', 'b', 'n'].map(p => `<button data-a="${p}"><img src="${piece(mine ? p.toUpperCase() : p)}" alt=""></button>`).join('')}</div>`,
+      openModal(`<h2>Превращение</h2><div class="promo">${['q', 'r', 'b', 'n'].map(p => `<button data-a="${p}">${pieceImg(mine ? p.toUpperCase() : p)}</button>`).join('')}</div>`,
         { q: () => play(base + 'q'), r: () => play(base + 'r'), b: () => play(base + 'b'), n: () => play(base + 'n') });
       return;
     }
@@ -500,7 +580,7 @@
       if (marks.targets.includes(s)) classes.push(board[s] === '.' ? 'dot' : 'ring');
       const labels = (left === 0 ? `<i class="r">${r + 1}</i>` : '') + (top === 87.5 ? `<i class="f">${'abcdefgh'[f]}</i>` : '');
       squares += `<div class="${classes.join(' ')}" data-s="${s}" style="left:${left}%;top:${top}%">${labels}</div>`;
-      if (board[s] !== '.') pieces += `<img class="pc" data-p="${s}" src="${piece(board[s])}" alt="" style="left:${left}%;top:${top}%">`;
+      if (board[s] !== '.') pieces += `<img class="pc" data-p="${s}" data-pc="${board[s]}" src="${piece(board[s])}" alt="" style="left:${left}%;top:${top}%">`;
     }
     el.innerHTML = squares + pieces;
     const moved = animate && el.querySelector(`[data-p="${to}"]`);
@@ -522,7 +602,7 @@
   /** Взятые фигуры считаются от начальной позиции этой партии. */
   function fillPlayer(el, white, board, start) {
     const human = local(game) || white === game.humanWhite;
-    el.querySelector('.avatar').innerHTML = `<img src="pieces/${white ? 'w' : 'b'}${human ? 'P' : 'N'}.svg" alt="">`;
+    el.querySelector('.avatar').innerHTML = pieceImg(white ? (human ? 'P' : 'N') : (human ? 'p' : 'n'));
     const tag = game.style && game.style !== 'balanced' ? ` · ${styleName(game.style)}` : '';
     el.querySelector('b').innerHTML = local(game) ? (white ? 'Белые' : 'Чёрные') : human ? 'Ты' : `Maia 3 <span>(${game.elo}${tag})</span>`;
     const count = (b, c) => [...b].filter(x => x === c).length;
@@ -531,7 +611,7 @@
     for (const type of ['p', 'n', 'b', 'r', 'q']) {
       const theirs = white ? type : type.toUpperCase();
       const lost = Math.max(0, count(start, theirs) - count(board, theirs));
-      taken += `<img src="${piece(theirs)}" alt="">`.repeat(lost);
+      taken += pieceImg(theirs).repeat(lost);
     }
     const lead = white ? diff : -diff;
     el.querySelector('.taken').innerHTML = taken + (lead > 0 ? `<em>+${lead}</em>` : '');
@@ -543,7 +623,7 @@
     state = info(game.fen, game.moves);
     startBoard = info(game.fen, []).board;
     screen.innerHTML = `<div class="game">
-      <div class="bar"><button class="back" data-go="home" aria-label="Назад">${icon('back')}</button><span class="brand">${local(game) ? 'ВДВОЁМ' : 'MAIA CHESS'} · ${Clock.label(game.base, game.inc)}</span><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
+      <div class="bar"><button class="back" data-go="home" aria-label="Назад">${icon('back')}</button><span class="brand">${local(game) ? 'ВДВОЁМ' : 'CHESSWARE'} · ${Clock.label(game.base, game.inc)}</span><button data-go="settings" aria-label="Настройки">${icon('gear')}</button></div>
       <div class="middle">${playerRow('top')}<div class="board" id="board"></div>${playerRow('bottom')}<div class="status" id="status"></div></div>
       <div class="nav">
         <button data-go="menu">${icon('menu')}Меню</button>
@@ -552,7 +632,7 @@
         <button data-go="end" id="end"></button>
       </div></div>`;
     bind({
-      home: () => show('home'), settings: soundModal, undo,
+      home: () => show('home'), settings: settingsModal, undo,
       flip: () => { game.flipped = !game.flipped; save(); updateGame(); },
       end: () => {
         if (game.result) { summary(); return; }
@@ -660,7 +740,7 @@
       el.id = 'handoff';
       document.body.appendChild(el);
     }
-    el.innerHTML = `<div class="hand"><div class="avatar"><img src="pieces/${state.white ? 'w' : 'b'}P.svg" alt=""></div>
+    el.innerHTML = `<div class="hand"><div class="avatar">${pieceImg(state.white ? 'P' : 'p')}</div>
       <h1>Передайте телефон</h1><p class="sub">Следующий ход: ${state.white ? 'белые' : 'чёрные'}</p>
       <button class="primary" id="ready">Я готов</button></div>`;
     el.hidden = false;
@@ -725,7 +805,7 @@
     if (!eps.includes(e.ep)) e.ep = -1;
     const fen = editorFen(e), error = window.Android.checkFen(fen);
     const tool = t => `<button class="pal ${t === t.toLowerCase() && t !== 'move' && t !== 'erase' ? 'dark' : ''} ${e.tool === t ? 'on' : ''}" data-go="tool" data-v="${t}" aria-label="${t === 'move' ? 'Двигать' : t === 'erase' ? 'Стереть' : t}">${
-      t === 'move' ? icon('move') : t === 'erase' ? icon('trash') : `<img src="${piece(t)}" alt="">`}</button>`;
+      t === 'move' ? icon('move') : t === 'erase' ? icon('trash') : pieceImg(t)}</button>`;
     const chip = (label, key) => `<button class="chip ${e.castle[key] && avail[key] ? 'on' : ''}" data-go="castle" data-v="${key}" ${avail[key] ? '' : 'disabled'}>${label}</button>`;
     screen.innerHTML = `<div class="page">
       <div class="top"><button class="back" data-go="back">${icon('back')}Назад</button><span class="brand">РЕДАКТОР ПОЗИЦИИ</span><span style="width:24px"></span></div>
@@ -784,7 +864,7 @@
     const mark = r => local(r) ? { win: '1–0', loss: '0–1', draw: '½' }[r.result] || '*' : marks[r.result] || '*';
     const title = r => local(r) ? `Вдвоём · ${titleOf(r)}` : `${resultTitle(r.result)} · ${r.elo} Elo`;
     screen.innerHTML = `<div class="page">
-      <div class="top"><button class="back" data-go="home">${icon('back')}Назад</button><span class="brand">MAIA CHESS</span><span style="width:24px"></span></div>
+      <div class="top"><button class="back" data-go="home">${icon('back')}Назад</button><span class="brand">CHESSWARE</span><span style="width:24px"></span></div>
       <h1>Последние партии.</h1>
       ${history.length ? `<div class="games">${history.map((r, i) => `<button class="tile" data-go="open" data-i="${i}"><span class="res ${local(r) ? 'duo' : r.result || 'open'}">${mark(r)}</span><span><b>${title(r)}</b><span>${line(r)}</span></span></button>`).join('')}</div>`
         : '<p class="sub">Пока пусто. Доиграй хотя бы одну партию.</p>'}
@@ -883,6 +963,7 @@
     save();
   }
 
-  restore();
+  applyBoard();
+restore();
   show('home');
 })();

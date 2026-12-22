@@ -362,7 +362,7 @@ def pgn_export(browser):
     app.go('menu')
     app.act('pgn')
     text = app.page.locator('#pgn').input_value()
-    expected = ['[Event "Maia Chess"]', '[Date "2026.12.17"]', '[Round "1"]', '[White "Player"]',
+    expected = ['[Event "Chessware"]', '[Date "2026.12.17"]', '[Round "1"]', '[White "Player"]',
                 '[Black "Maia 3 (1500)"]', '[Result "*"]', '[BlackElo "1500"]', '[TimeControl "900+10"]',
                 '[Termination "unterminated"]', '1. e4 e5 *']
     check('PGN незаконченной партии', all(t in text for t in expected) and 'WhiteElo' not in text, text)
@@ -373,7 +373,7 @@ def pgn_export(browser):
     app.run(200)
     check('PGN: копировать, поделиться, сохранить',
           app.js('bridge.copied[0] === bridge.shared[0] && bridge.saved[0].text === bridge.copied[0]')
-          and app.js('bridge.saved[0].name') == 'maia-chess-2026-12-17-1.pgn')
+          and app.js('bridge.saved[0].name') == 'chessware-2026-12-17-1.pgn')
     check('сообщение о сохранении файла', 'сохранён' in app.page.locator('#toast').inner_text())
     app.act('close')
     app.go('end')
@@ -1095,10 +1095,250 @@ def build11_durable(browser):
     app.close()
 
 
+def look_prefs(app):
+    return app.stored('prefs') or {}
+
+
+def root_var(app, name):
+    return app.js("n => document.documentElement.style.getPropertyValue(n)", name)
+
+
+def piece_srcs(app, sel):
+    return app.js("s => [...document.querySelectorAll(s)].map(i => i.getAttribute('src'))", sel)
+
+
+def build12_look(browser):
+    """Chessware, Build 12: наборы фигур, доски, окно «Внешний вид», лицензии. Партия при этом не должна меняться."""
+    app = App(browser, storage={})
+    check('Build 12: заголовок страницы и имя приложения Chessware', app.js('document.title') == 'Chessware'
+          and 'Chessware' in app.page.locator('.logo').inner_text() and 'MAIA' not in app.page.locator('.logo').inner_text().upper().replace('MAIA 3', ''))
+    check('Build 12: по умолчанию базовые фигуры и серая доска', look_prefs(app).get('pieces', 'classic') == 'classic'
+          and root_var(app, '--sq-d') == '#6b6b6b' and root_var(app, '--sq-l') == '#9e9e9e')
+    app.go('settings')
+    modal = app.modal()
+    check('Build 12: в настройках звук, внешний вид, о приложении', all(t in modal for t in ['Звук', 'Внешний вид', 'О приложении']), modal)
+    app.key('look')
+    box = app.page.locator('#modal .box')
+    check('Внешний вид: большая доска просмотра со всеми видами фигур', app.page.locator('#lookboard .pc').count() == 32 - 0
+          and set(app.js("[...document.querySelectorAll('#lookboard .pc')].map(i => i.dataset.pc)")) >= set('KQRBNPkqrbnp'),
+          app.page.locator('#lookboard .pc').count())
+    size = app.js("(() => { const r = document.getElementById('lookboard').getBoundingClientRect(); return [r.width, r.height]; })()")
+    check('Внешний вид: доска просмотра крупная и квадратная', size[0] >= 250 and abs(size[0] - size[1]) < 2, size)
+    check('Внешний вид: 8 наборов фигур и 6 досок, текущие отмечены',
+          app.page.locator('#lookpieces .pick').count() == 8 and app.page.locator('#lookboards .pick').count() == 6
+          and app.page.locator('#lookpieces .pick.on').get_attribute('data-v') == 'classic'
+          and app.page.locator('#lookboards .pick.on').get_attribute('data-v') == 'grey')
+    check('Внешний вид: у каждого набора есть превью из восьми фигур', all(n == 8 for n in app.js("[...document.querySelectorAll('#lookpieces .strip')].map(e => e.children.length)")))
+    app.page.wait_for_function("[...document.querySelectorAll('#modal img')].every(i => i.complete)")
+    check('Внешний вид: все картинки наборов (8 наборов x 8 фигур) загрузились', app.js("[...document.querySelectorAll('#lookpieces .strip img')].every(i => i.naturalWidth > 0)")
+          and app.page.locator('#lookpieces .strip img').count() == 64)
+    sizes = app.js("[...document.querySelectorAll('#lookpieces .strip img')].map(i => { const r = i.getBoundingClientRect(), p = i.parentElement.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(p.width / 4)]; })")
+    check('Внешний вид: картинки превью наборов одного размера и не вылезают из ячейки', all(abs(w - h) <= 1 and w >= 15 and w <= cell + 1 for w, h, cell in sizes), [x for x in sizes if not (abs(x[0] - x[1]) <= 1 and 15 <= x[0] <= x[2] + 1)][:6])
+    app.shot('look')
+
+    # выбор фигур не трогает доску и наоборот
+    app.page.locator('#lookpieces [data-v="merida"]').click()
+    check('фигуры: выбор применяется к просмотру сразу', all(s.startswith('pieces/merida/') for s in piece_srcs(app, '#lookboard .pc')))
+    check('фигуры: набор записан в настройки, доска не изменилась', look_prefs(app)['pieces'] == 'merida' and look_prefs(app)['board'] == 'grey'
+          and root_var(app, '--sq-d') == '#6b6b6b')
+    check('фигуры: отметка переехала на выбранный набор', app.page.locator('#lookpieces .pick.on').get_attribute('data-v') == 'merida'
+          and app.page.locator('#lookpieces .pick.on').count() == 1)
+    app.page.locator('#lookboards [data-v="wood"]').click()
+    check('доска: цвета применены, набор фигур остался', look_prefs(app)['board'] == 'wood' and look_prefs(app)['pieces'] == 'merida'
+          and root_var(app, '--sq-d') == '#a06a3a' and all(s.startswith('pieces/merida/') for s in piece_srcs(app, '#lookboard .pc')))
+    # все сочетания: 8 наборов x 6 досок
+    sets = app.js("[...document.querySelectorAll('#lookpieces .pick')].map(b => b.dataset.v)")
+    boards = app.js("[...document.querySelectorAll('#lookboards .pick')].map(b => b.dataset.v)")
+    bad = []
+    for st in sets:
+        for bd in boards:
+            app.page.locator(f'#lookpieces [data-v="{st}"]').click()
+            app.page.locator(f'#lookboards [data-v="{bd}"]').click()
+            prefix = 'pieces/' if st == 'classic' else f'pieces/{st}/'
+            srcs = piece_srcs(app, '#lookboard .pc')
+            if not all(x.startswith(prefix) and x.count('/') == prefix.count('/') for x in srcs) or look_prefs(app) != {**look_prefs(app), 'pieces': st, 'board': bd}:
+                bad.append((st, bd))
+    check('все 48 сочетаний фигур и досок применяются независимо', not bad, bad[:3])
+    broken = app.js("""Promise.all([...document.querySelectorAll('#lookboard .pc')].map(i => i.decode().then(() => 0, () => 1))).then(a => a.reduce((x, y) => x + y, 0))""")
+    check('фигуры последнего набора загружаются без ошибок', broken == 0, broken)
+    app.page.locator('#lookpieces [data-v="cburnett"]').click()
+    app.page.locator('#lookboards [data-v="green"]').click()
+    app.act('ok')
+    check('окно закрылось, настройки сохранены', app.modal() == '' and look_prefs(app)['pieces'] == 'cburnett')
+
+    # главный экран, настройка, редактор, передача устройства подхватывают набор
+    check('главный экран: картинки фигур из выбранного набора', all('pieces/cburnett/' in s for s in piece_srcs(app, '.hero img')))
+    app.go('setup')
+    check('настройка партии: короли сторон из выбранного набора', all('cburnett' in s for s in piece_srcs(app, '[data-go=side] img')))
+    app.go('editor')
+    check('редактор: палитра и доска из выбранного набора', all('cburnett' in s for s in piece_srcs(app, '.pal img')) and all('cburnett' in s for s in piece_srcs(app, '#board .pc')))
+    app.close()
+
+    # перезапуск: вид сохранился; восстановленная партия рисуется в нём
+    app = App(browser, storage={'prefs': {'pieces': 'celtic', 'board': 'dark'}, 'game': saved_game()})
+    check('после перезапуска выбор на месте', root_var(app, '--sq-d') == '#515a6b' and look_prefs(app)['pieces'] == 'celtic')
+    app.go('resume')
+    check('восстановленная партия: фигуры и доска выбранного вида, ходы те же', all('pieces/celtic/' in s for s in piece_srcs(app, '#board .pc'))
+          and app.game()['moves'] == ['e2e4', 'e7e5'])
+    app.close()
+
+    # испорченные настройки: возврат к умолчанию без ошибок
+    for raw in ['{"pieces":"../../x","board":7}', '{"pieces":"cburnett"', '"строка"', '{"board":"unknown","pieces":null}']:
+        app = App(browser, storage={'prefs': raw})
+        ok = root_var(app, '--sq-d') == '#6b6b6b' and app.page.locator('.hero img').first.get_attribute('src').startswith('pieces/') \
+            and '/' not in app.page.locator('.hero img').first.get_attribute('src')[7:]
+        check(f'испорченные настройки {raw[:24]}: по умолчанию, приложение открывается', ok)
+        app.close()
+    app = App(browser, storage={'prefs': {'pieces': 'cburnett', 'board': 'blue', 'sound': False, 'elo': 1800}})
+    check('настройки Build 11 и Build 12 сочетаются: прежние поля не потеряны', look_prefs(app)['sound'] is False and look_prefs(app)['elo'] == 1800
+          and root_var(app, '--sq-d') == '#8ca2ad')
+    app.close()
+
+
+def build12_look_in_game(browser):
+    """Смена вида посреди партии: ходы, часы и ответ Maia не страдают, страница не перезагружается."""
+    app = App(browser, storage={})
+    app.start('w', 4)
+    app.exchange('e2e4', 'e7e5')
+    app.js("window.__marker = 12345")
+    before = app.game()
+    calls = app.js('engine.calls.length')
+    app.js('m => engine.queue.push(m)', 'b8c6')
+    app.move('g1f3')                        # Maia ещё думает, когда открываются настройки
+    app.go('settings')
+    app.key('look')
+    app.page.locator('#lookpieces [data-v="chessnut"]').click()
+    app.page.locator('#lookboards [data-v="classic"]').click()
+    app.act('ok')
+    app.run(900)
+    after = app.game()
+    check('смена вида в партии: ходы сохранились, ответ Maia пришёл', after['moves'][:3] == before['moves'] + ['g1f3'] and after['moves'][-1] == 'b8c6', after['moves'])
+    check('смена вида в партии: страница не перезагружалась', app.js('window.__marker') == 12345)
+    check('смена вида в партии: Maia не получила лишних запросов', app.js('engine.calls.length') == calls + 1, app.js('engine.calls.length') - calls)
+    check('смена вида в партии: фигуры на доске нового набора, сторона и режим те же', all('pieces/chessnut/' in s for s in piece_srcs(app, '#board .pc'))
+          and after['humanWhite'] is True and after.get('mode') != 'local')
+    n = app.page.locator('#board .pc').count()
+    check('смена вида в партии: на доске те же фигуры', n == 32)
+    clock0 = app.game()['clock']
+    app.run(5000)
+    app.js('window.App.pause()'); app.js('window.App.resume()')
+    check('часы идут после смены вида', app.game()['clock']['w'] < clock0['w'])
+    # «Назад» закрывает окно, но не уводит с доски
+    app.go('settings')
+    app.key('look')
+    app.js('window.App.back()')
+    check('«Назад» закрывает окно и оставляет партию на экране', app.modal() == '' and app.page.locator('#board').count() == 1)
+    # просмотр не создаёт партию и не трогает позицию
+    app.go('settings'); app.key('look')
+    check('окно вида не меняет текущую партию и не вызывает Maia', app.game()['moves'] == after['moves'] and app.js('engine.calls.length') == calls + 1)
+    app.act('ok')
+    app.go('menu'); app.act('home')
+    app.go('resume')
+    check('после возврата в партию вид сохраняется', all('pieces/chessnut/' in s for s in piece_srcs(app, '#board .pc')))
+    app.close()
+
+    # вдвоём и просмотр партии из истории
+    app = App(browser, storage={'prefs': {'pieces': 'spatial', 'board': 'wood', 'mode': 'local'}})
+    start_local(app, 2)
+    for m in ['f2f3', 'e7e5', 'g2g4', 'd8h4']:
+        app.move(m)
+    app.run(300)
+    check('вдвоём: фигуры выбранного набора', all('pieces/spatial/' in s for s in piece_srcs(app, '#board .pc')))
+    app.act('home') if app.modal() else None
+    app.close()
+
+
+def build12_licenses(browser):
+    app = App(browser, storage={})
+    check('лицензии: тексты не грузятся, пока раздел не открыт', app.js('typeof window.LicenseTexts') == 'undefined')
+    app.go('settings')
+    app.key('about')
+    text = app.modal()
+    check('О приложении: название Chessware, движок Maia 3 79M', 'Chessware' in text and 'Maia 3 79M' in text and 'Лицензии' in text, text)
+    app.key('licenses')
+    app.page.wait_for_selector('.lic')
+    names = app.js("[...document.querySelectorAll('.lic summary b')].map(b => b.textContent)")
+    check('Лицензии: движок, звуки и все 8 наборов фигур, у каждого своя запись', len(names) == 10 and any('Maia 3' in n for n in names)
+          and all(any(k in n for n in names) for k in ['Базовые', 'Cburnett', 'Merida', 'Mpchess', 'Rhos', 'Chessnut', 'Celtic', 'Spatial']), names)
+    body = app.js("[...document.querySelectorAll('.lic')].find(d => d.textContent.includes('Cburnett')).textContent")
+    check('Лицензии: у набора указаны автор, лицензия и источник', 'Colin M. L. Burnett' in body and 'GPL-2.0+' in body and 'wikimedia' in body.lower(), body[:200])
+    app.page.locator('.lic', has_text='Chessnut').locator('summary').click()
+    check('Лицензии: полный текст раскрывается', 'Apache License' in app.page.locator('.lic[open] pre').inner_text())
+    app.shot('licenses')
+    app.key('back')
+    check('Лицензии: «Назад» возвращает в «О приложении»', 'Лицензии' in app.modal() and 'Chessware' in app.modal())
+    app.close()
+
+
+LEGIBILITY = """async () => {
+  const lum = (r, g, b) => { const f = v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const ratio = (x, y) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  const N = 48, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d', { willReadFrequently: true }), out = [];
+  for (const set of Look.PIECE_SETS) for (const piece of 'KQRBNPkqrbnp') {
+    const img = new Image(); img.src = Look.pieceUrl(set.id, piece); await img.decode();
+    g.clearRect(0, 0, N, N); g.drawImage(img, 0, 0, N, N);
+    const alpha = g.getImageData(0, 0, N, N).data;
+    for (const board of Look.BOARDS) for (const bg of [board.l, board.d]) {
+      g.fillStyle = bg; g.fillRect(0, 0, N, N); g.drawImage(img, 0, 0, N, N);
+      const px = g.getImageData(0, 0, N, N).data;
+      const back = lum(...[1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16)));
+      let body = 0, seen = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (alpha[i + 3] < 200) continue;
+        body++;
+        if (ratio(lum(px[i], px[i + 1], px[i + 2]), back) >= 1.5) seen++;
+      }
+      out.push({ set: set.id, piece, board: board.id, bg, body: body / (N * N), seen: body ? seen / body : 0 });
+    }
+  }
+  return out;
+}"""
+
+
+def build12_legibility(browser):
+    """Каждая фигура каждого набора различима на светлой и тёмной клетке каждой доски (по пикселям)."""
+    app = App(browser, storage={})
+    rows = app.js(LEGIBILITY)
+    worst = sorted(rows, key=lambda r: r['seen'])[:6]
+    check('читаемость: проверены все фигуры на всех клетках', len(rows) == 8 * 12 * 6 * 2, len(rows))
+    check('читаемость: ни одна картинка не пустая', min(r['body'] for r in rows) >= 0.08, min(rows, key=lambda r: r['body']))
+    check('читаемость: у каждой фигуры заметная часть отличается от клетки (не меньше 15 % площади)', worst[0]['seen'] >= 0.15,
+          [(r['set'], r['piece'], r['board'], r['bg'], round(r['seen'], 2)) for r in worst])
+    print('     худшие:', [(r['set'], r['piece'], r['board'], round(r['seen'], 2)) for r in worst[:3]])
+    app.close()
+
+
+def build12_old_webview(browser):
+    """Имитация старого WebView (Android 11 без обновлений): aspect-ratio и inset выключены, работает запасной CSS."""
+    css = open('app/src/main/assets/web/style.css', encoding='utf-8').read()
+    css = css.replace('@supports not (aspect-ratio:1)', '@supports not (no-such-prop:1)')
+    css = re.sub(r'(?<![\w(-])aspect-ratio:', 'x-removed:', css)
+    css = re.sub(r'(?<![\w-])inset:', 'x-inset:', css)
+    app = App(browser, storage={})
+    app.page.route('**/style.css', lambda r: r.fulfill(body=css, content_type='text/css'))
+    app.reload()
+    size = lambda sel: app.js("s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }", sel)
+    square = lambda wh: wh[0] >= 200 and abs(wh[0] - wh[1]) <= 2
+    check('старый WebView: картинка на главной не схлопывается', size('.hero')[1] >= 150, size('.hero'))
+    app.go('settings')
+    app.key('look')
+    check('старый WebView: окно на весь экран, доска просмотра квадратная', size('#modal') == [390, 844] and square(size('#lookboard')), (size('#modal'), size('#lookboard')))
+    check('старый WebView: миниатюры досок видны', size('#lookboards .thumb')[1] >= 30, size('#lookboards .thumb'))
+    app.act('ok')
+    app.start('w', 4)
+    check('старый WebView: доска в партии квадратная и клетки на месте', square(size('#board')) and size('#board [data-s="0"]')[1] >= 30,
+          (size('#board'), size('#board [data-s="0"]')))
+    app.exchange('e2e4', 'e7e5')
+    check('старый WebView: ход проходит касанием по клеткам', app.game()['moves'] == ['e2e4', 'e7e5'])
+    app.shot('old-webview')
+    app.close()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     groups = [clocks, endings, fen_import, pgn_export, custom_time, maia_failures, storage_and_history,
-              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable]
+              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable, build12_look, build12_look_in_game, build12_licenses, build12_legibility, build12_old_webview]
     wanted = sys.argv[1:]
     for group in groups:
         if wanted and group.__name__ not in wanted:

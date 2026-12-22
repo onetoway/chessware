@@ -182,7 +182,7 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
 
   // ---------- выбор файла ----------
   await scenario('Выбор файла: отмена и сохранение через системный диалог', async () => {
-    const text = '[Event \\"Maia Chess\\"]\\n\\n1. e4 *\\n';
+    const text = '[Event \\"Chessware\\"]\\n\\n1. e4 *\\n';
     await evaluate(`Android.savePgn('build10-test.pgn', "${text}")`);
     await sleep(3500);
     const doc = shell('dumpsys', 'activity', 'activities').split('\n').filter(l => /ResumedActivity/.test(l)).join(' ');

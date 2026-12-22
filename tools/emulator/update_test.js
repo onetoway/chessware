@@ -47,14 +47,14 @@ async function verify() {
   const version = shell('dumpsys', 'package', PKG).match(/versionCode=(\d+)/)?.[1];
   metric('сборка после обновления, versionCode', version);
   check('versionCode вырос (это действительно обновление)', Number(version) > Number(before.version), `${before.version} → ${version}`);
-  // Приложение при каждом запуске перечитывает историю и записывает заново (так делает и Build 10), порядок ключей при этом
+  // Приложение при каждом запуске перечитывает историю и записывает заново (так делает и Build 11), порядок ключей при этом
   // может смениться. Важно, чтобы не изменилось и не пропало ни одно значение: сравниваем содержимое, а не байты.
   const canonical = text => JSON.stringify(JSON.parse(text), (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
   metric('история: тот же текст байт в байт', now.history === before.snap.history);
   check('история партий не изменилась (те же записи, те же значения всех полей)', !!now.history && canonical(now.history) === canonical(before.snap.history),
     `${(now.history || '').length} против ${before.snap.history.length} символов`);
   const listing = shell('run-as', PKG, 'ls', 'files/state').trim().split(/\s+/);
-  check('при первом запуске новой сборки данные Build 10 скопированы в файлы приложения', ['game.state', 'history.state', 'prefs.state', 'counter.state'].every(f => listing.includes(f)), listing.join(' '));
+  check('при первом запуске новой сборки после обновления файлы сохранений в приложении на месте', ['game.state', 'history.state', 'prefs.state', 'counter.state'].every(f => listing.includes(f)), listing.join(' '));
   check('настройки не изменились', now.prefs === before.snap.prefs, now.prefs);
   const g0 = JSON.parse(before.snap.game), g1 = JSON.parse(now.game);
   check('текущая партия на месте: те же ходы, тот же номер и режим', g1.moves.join(' ') === g0.moves.join(' ') && g1.id === g0.id && g1.number === g0.number && g1.mode === g0.mode, now.game);
@@ -62,6 +62,9 @@ async function verify() {
   check('счётчик номеров партий не изменился', now.counter === before.snap.counter, `${before.snap.counter} → ${now.counter}`);
   metric('модель до/после обновления (размер, время изменения)', `${before.model} / ${modelStat()}`);
   check('файл модели на месте и не пересоздавался (то же время изменения)', modelStat() === before.model, `${before.model} → ${modelStat()}`);
+
+  check('после обновления вид как в Build 11: базовые фигуры и серая доска',
+    await evaluate("document.documentElement.style.getPropertyValue('--sq-d') === '#6b6b6b' && /^pieces\\/w.\\.svg$/.test(document.querySelector('.hero img[src*=\"/w\"]').getAttribute('src'))"));
 
   await scenario('после обновления: продолжить партию и сыграть с Maia', async () => {
     await click('[data-go=resume]');

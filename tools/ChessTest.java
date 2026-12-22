@@ -157,7 +157,7 @@ public final class ChessTest {
     private static void pgn() {
         String text = Pgn.build("", "f2f3 e7e5 g2g4 d8h4", "2026.12.17", "7", "Player", "Maia \"3\"", "0-1",
                 "TimeControl", "180+2", "Empty", "");
-        check("PGN: заголовки", text.startsWith("[Event \"Maia Chess\"]\n[Site \"Android\"]\n[Date \"2026.12.17\"]\n"
+        check("PGN: заголовки", text.startsWith("[Event \"Chessware\"]\n[Site \"Android\"]\n[Date \"2026.12.17\"]\n"
                 + "[Round \"7\"]\n[White \"Player\"]\n[Black \"Maia \\\"3\\\"\"]\n[Result \"0-1\"]\n"));
         check("PGN: ходы", text.endsWith("\n\n1. f3 e5 2. g4 Qh4# 0-1\n"));
         check("PGN: контроль есть, пустых тегов нет", text.contains("[TimeControl \"180+2\"]") && !text.contains("Empty"));

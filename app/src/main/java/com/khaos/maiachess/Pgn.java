@@ -20,7 +20,7 @@ public final class Pgn {
         if (!result.equals("1-0") && !result.equals("0-1") && !result.equals("1/2-1/2")) result = "*";
 
         StringBuilder pgn = new StringBuilder();
-        tag(pgn, "Event", "Maia Chess");
+        tag(pgn, "Event", "Chessware");
         tag(pgn, "Site", "Android");
         tag(pgn, "Date", date);
         tag(pgn, "Round", round);
