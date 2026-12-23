@@ -10,7 +10,7 @@ const { click, tap, stored, startLocal, startMaia, maiaAnswers, toHome, scenario
 const SNAP = '/tmp/update-snapshot.json';
 const keys = ['game', 'history', 'prefs', 'counter'];
 const read = async () => Object.fromEntries(await Promise.all(keys.map(async k => [k, await evaluate(`localStorage.getItem(${JSON.stringify(k)})`)])));
-const modelStat = () => shell('run-as', PKG, 'stat', '-c', '%s %Y', 'files/maia3.onnx').trim();
+const modelStat = () => shell('run-as', PKG, 'stat', '-c', "'%s %Y'", 'files/maia3.onnx').trim();
 
 async function seed() {
   // 1) законченная партия: детский мат

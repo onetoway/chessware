@@ -19,12 +19,15 @@ async function measure(build) {
   await forward();
   await connect();
   await until('интерфейс', "!!window.App && !!document.getElementById('screen').innerHTML", 60);
+  const ui = Date.now() - t0;
   await evaluate(`(() => { window.__r = {}; window.__t = {}; const a = window.App; a.onBotMove = (id, uci) => { window.__r[id] = [Date.now(), uci]; }; a.onBotError = (id, m) => { window.__r[id] = [Date.now(), 'ERR ' + m]; }; return 1; })()`);
   const lat = [];
+  let sent = null;
   let first = null, id = 900000, afterFirst = NaN;
   for (let pass = 0; pass < 3; pass++) {
     for (let n = 1; n < GAME.length; n++) {
       id++;
+      if (sent === null) sent = Date.now() - t0;
       await evaluate(`window.__t[${id}] = Date.now(); Android.think('', ${JSON.stringify(GAME.slice(0, n).join(' '))}, 1500, 'balanced', ${id}); 1`);
       await until('ответ Maia', `!!window.__r[${id}]`, 120);
       const r = await evaluate(`window.__r[${id}]`);
@@ -35,7 +38,17 @@ async function measure(build) {
     if (pass === 0) afterFirst = pss();
   }
   const end = pss();
-  return { cold, first, median: median(lat), p90: [...lat].sort((a, b) => a - b)[Math.floor(lat.length * 0.9)], afterFirst, end };
+  // тот же первый ответ, когда модель уже скопирована: отделяет копирование из APK от загрузки сессии
+  shell('am', 'force-stop', PKG);
+  const t1 = Date.now();
+  shell('am', 'start', '-W', '-n', `${PKG}/.MainActivity`);
+  await forward();
+  await connect();
+  await until('интерфейс', "!!window.App && !!document.getElementById('screen').innerHTML", 60);
+  await evaluate(`(() => { window.__r = {}; const a = window.App; a.onBotMove = (id, uci) => { window.__r[id] = uci; }; a.onBotError = (id, m) => { window.__r[id] = 'ERR ' + m; }; Android.think('', 'e2e4', 1500, 'balanced', 1); return 1; })()`);
+  await until('ответ Maia после перезапуска', '!!window.__r[1]', 120);
+  const again = Date.now() - t1;
+  return { cold, ui, sent, again, first, median: median(lat), p90: [...lat].sort((a, b) => a - b)[Math.floor(lat.length * 0.9)], afterFirst, end };
 }
 
 (async () => {
@@ -46,14 +59,14 @@ async function measure(build) {
     for (const b of order) {
       const r = await measure(b);
       rows[b.label].push(r);
-      console.log(`ЗАМЕР ${b.label} (круг ${round}): холодный старт ${r.cold} мс, первый ответ после установки ${r.first} мс, медиана ${r.median} мс, p90 ${r.p90} мс, PSS после 1-го прохода ${r.afterFirst} МБ, в конце ${r.end} МБ`);
+      console.log(`ЗАМЕР ${b.label} (круг ${round}): холодный старт ${r.cold} мс, первый ответ после установки ${r.first} мс (интерфейс ${r.ui}, запрос ${r.sent}), после перезапуска ${r.again} мс, медиана ${r.median} мс, p90 ${r.p90} мс, PSS после 1-го прохода ${r.afterFirst} МБ, в конце ${r.end} МБ`);
     }
   }
   const sum = {};
   for (const [label, list] of Object.entries(rows)) {
-    sum[label] = { cold: median(list.map(r => r.cold)), first: median(list.map(r => r.first)), median: median(list.map(r => r.median)), p90: median(list.map(r => r.p90)), pss: median(list.map(r => r.end)), after: median(list.map(r => r.afterFirst)) };
+    sum[label] = { cold: median(list.map(r => r.cold)), first: median(list.map(r => r.first)), again: median(list.map(r => r.again)), median: median(list.map(r => r.median)), p90: median(list.map(r => r.p90)), pss: median(list.map(r => r.end)), after: median(list.map(r => r.afterFirst)) };
     const s = sum[label];
-    console.log(`ИТОГ ${label}: холодный старт ${s.cold} мс, первый ответ ${s.first} мс, медиана ответа ${s.median} мс, p90 ${s.p90} мс, PSS в партии ${s.pss} МБ (после 1-го прохода ${s.after})`);
+    console.log(`ИТОГ ${label}: холодный старт ${s.cold} мс, первый ответ ${s.first} мс, после перезапуска ${s.again} мс, медиана ответа ${s.median} мс, p90 ${s.p90} мс, PSS в партии ${s.pss} МБ (после 1-го прохода ${s.after})`);
   }
   const [a, b] = builds.map(x => sum[x.label]);
   check(`скорость ответа Maia не хуже чем на 15 % (${builds[1].label} ${b.median} мс против ${builds[0].label} ${a.median} мс)`, b.median <= a.median * 1.15);

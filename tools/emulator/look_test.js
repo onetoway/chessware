@@ -16,7 +16,21 @@ const shot = name => {
 };
 const size = sel => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()`);
 const square = ([w, h]) => w >= 200 && Math.abs(w - h) <= 2;
-const loaded = sel => evaluate(`Promise.all([...document.querySelectorAll(${JSON.stringify(sel)})].map(i => i.decode().then(() => i.naturalWidth > 0, () => false))).then(a => ({ n: a.length, bad: a.filter(x => !x).length }))`, { wait: true });
+// Картинка показана = загрузилась и имеет размер. decode() в старом WebView (83) может отклоняться и у загруженной
+// картинки, поэтому его отказ не прячем, а печатаем отдельной метрикой с адресом картинки.
+const refusals = new Set();
+const loaded = async sel => {
+  const r = await evaluate(`(async () => {
+    await new Promise(r => setTimeout(r, 0));
+    const imgs = [...document.querySelectorAll(${JSON.stringify(sel)})];
+    await Promise.all(imgs.map(i => i.complete ? null : new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); })));
+    const refused = [];
+    await Promise.all(imgs.map(i => i.decode().catch(e => refused.push(i.getAttribute('src') + ' ' + e.name))));
+    return { n: imgs.length, bad: imgs.filter(i => !i.complete || !i.naturalWidth).length, refused };
+  })()`, { wait: true, timeout: 30000 });
+  r.refused.forEach(x => refusals.add(x));
+  return r;
+};
 /** Нажимает элемент и ждёт, пока 32 картинки доски просмотра стабильно готовы к показу; возвращает миллисекунды. */
 const timed = sel => evaluate(`(async () => {
   const t = performance.now();
@@ -74,6 +88,7 @@ async function main() {
       }
       for (const id of boards) boardMs.push(await timed(`#lookboards [data-v="${id}"]`));
     }
+    metric('картинки, по которым decode() отказал (загрузка при этом проверена отдельно)', refusals.size ? `${refusals.size}: ${[...refusals].slice(0, 6).join('; ')}` : 'нет');
     check('все 8 наборов показываются на большой доске', broken.length === 0 && sets.length === 8, broken.join(','));
     metric('смена набора фигур, мс (медиана / максимум)', `${median(pieceMs)} / ${Math.max(...pieceMs)}`);
     metric('смена доски, мс (медиана / максимум)', `${median(boardMs)} / ${Math.max(...boardMs)}`);

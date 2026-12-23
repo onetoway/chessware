@@ -158,7 +158,7 @@ jobs:
         run: |
           cp app/src/main/assets/maia3.onnx old/app/src/main/assets/
           cp app/debug.keystore old/app/debug.keystore
-          GITHUB_RUN_NUMBER=1 gradle -p old assembleDebug --no-daemon -Pabis=x86_64
+          GITHUB_RUN_NUMBER=1 gradle -p old assembleDebug --no-daemon -Pabis=arm64-v8a,x86_64   # те же ABI, что и у новой: иначе сравнение нечестное
           cp old/app/build/outputs/apk/debug/app-debug.apk /tmp/old.apk
 
       - name: Включить KVM
