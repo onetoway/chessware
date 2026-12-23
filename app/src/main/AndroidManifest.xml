@@ -3,7 +3,7 @@
     <application
         android:label="Chessware"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:theme="@style/AppTheme"
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".MainActivity"

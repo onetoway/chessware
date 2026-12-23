@@ -52,8 +52,9 @@ Balanced равен Build 8). Эффект измеряется на насто�
 ## Откуда что
 - Модель: Maia-3 от [CSSLab](https://github.com/CSSLab/maia3), ONNX-конвертация
   [bqrio/maia3-onnx](https://huggingface.co/bqrio/maia3-onnx) (сторонняя). Лицензия AGPL-3.0.
-- Базовый набор фигур и значок приложения: свой комплект, нарисован вектором по авторским референсам.
-  Исходники контуров в `tools/make_pieces.py` и `tools/make_icon.py`, правки делать там и перезапускать скрипт.
+- Базовый набор фигур: свой комплект, нарисован вектором по авторским референсам (`tools/make_pieces.py`).
+- Логотип: `branding/chessware-logo.png`. Значок и заставку из него делает `tools/make_logo.py`, монохромный слой значка —
+  `tools/make_icon.py`.
 - Остальные наборы фигур: из репозитория Lichess, авторы и лицензии в `THIRD_PARTY_NOTICES.md`.
 - Звуки: набор sfx от Enigmahack из Lichess, AGPL-3.0+.
 - Идентификаторы `com.khaos.maiachess`, имена ключей хранилища и ключ подписи не менялись при смене названия:

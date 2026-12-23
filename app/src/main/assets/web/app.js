@@ -156,7 +156,7 @@
   }
 
   function aboutSheet() {
-    openModal(`<h2>${APP_NAME}</h2><p>Шахматы против нейросети Maia 3 79M, без интернета.</p>
+    openModal(`<img class="applogo" src="logo.png" alt=""><h2>${APP_NAME}</h2><p>Шахматы против нейросети Maia 3 79M, без интернета.</p>
       <p class="fine">Движок: Maia 3 79M (CSSLab), лицензия AGPL-3.0</p>
       <button class="flat" data-k="licenses">Лицензии</button><button class="flat" data-k="back">Назад</button><button class="primary" data-a="ok">Готово</button>`,
       { licenses: licensesSheet, back: settingsModal, ok: () => {} });

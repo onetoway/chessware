@@ -187,6 +187,7 @@ input[type=range]{height:44px}
 .lic{background:var(--card-on);border-radius:12px;padding:10px 12px}
 .lic summary{display:flex;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}
 .lic summary span{color:var(--mute);font-size:13px;flex:none}
+.applogo{display:block;width:96px;height:96px;margin:0 auto 10px}
 .lic p{color:var(--mute);font-size:13px;margin-top:6px;word-break:break-word}
 .lic pre{white-space:pre-wrap;word-break:break-word;font:11px/1.4 monospace;color:#bbb;max-height:220px;overflow:auto;margin-top:8px;user-select:text;-webkit-user-select:text}
 

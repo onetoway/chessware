@@ -1255,6 +1255,8 @@ def build12_licenses(browser):
     app.key('about')
     text = app.modal()
     check('О приложении: название Chessware, движок Maia 3 79M', 'Chessware' in text and 'Maia 3 79M' in text and 'Лицензии' in text, text)
+    logo = app.js("(async () => { const i = document.querySelector('#modal img.applogo'); if (!i) return null; await i.decode(); return [i.naturalWidth, Math.round(i.getBoundingClientRect().width)]; })()")
+    check('О приложении: значок Chessware', logo == [192, 96], logo)
     app.key('licenses')
     app.page.wait_for_selector('.lic')
     names = app.js("[...document.querySelectorAll('.lic summary b')].map(b => b.textContent)")

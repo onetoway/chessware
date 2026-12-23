@@ -34,6 +34,7 @@ echo "=== Build 12: название приложения в APK, внешний
 AAPT=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
 if [ -n "$AAPT" ]; then
   LABEL=$("$AAPT" dump badging "$APK" | grep "^application-label:")
+  if "$AAPT" dump badging "$APK" | grep -q "^application-icon-.*ic_launcher"; then echo "ok   значок приложения в APK на месте"; else echo "FAIL в APK нет значка"; STATUS=1; fi
   if [ "$LABEL" = "application-label:'Chessware'" ]; then echo "ok   название приложения в APK: Chessware"; else echo "FAIL название приложения в APK: $LABEL"; STATUS=1; fi
 else
   echo "НЕ ПРОВЕРЕНО название в APK: в образе нет aapt2"
