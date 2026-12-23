@@ -1,0 +1,58 @@
+name: Exp (первый ответ на API 30)
+on:
+  push:
+    branches: [exp-hero]
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    env:
+      MODEL_URL: https://huggingface.co/bqrio/maia3-onnx/resolve/923df9a2e9396b54a09b168bb858ebbd5e5b76bc/maia3-79m.fp16.onnx
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: 0f32e354a10a43148f0002b1229b104c12ea40d4
+          path: old
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 9.6.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Ключ и модель
+        run: |
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > app/debug.keystore
+          cp app/debug.keystore old/app/debug.keystore
+          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          cp app/src/main/assets/maia3.onnx old/app/src/main/assets/
+      - name: Варианты APK
+        run: |
+          build() { gradle -p "$1" assembleDebug --no-daemon -Pabis=x86_64 && cp "$1/app/build/outputs/apk/debug/app-debug.apk" "/tmp/$2.apk"; }
+          variant() {  # имя, CSS внутрь конца style.css (действует только без aspect-ratio)
+            rm -rf /tmp/v-$1 && mkdir /tmp/v-$1 && cp -r app gradle* settings* build.gradle* /tmp/v-$1/ 2>/dev/null || true
+            printf '\n@supports not (aspect-ratio:1){%s}\n' "$2" >> /tmp/v-$1/app/src/main/assets/web/style.css
+            build /tmp/v-$1 $1
+          }
+          build old b11
+          build . b12
+          variant nohero '.hero{display:none}'
+          variant noshadow '.hero .plane img{filter:none}'
+          variant flat '.hero .plane{transform:none}.hero .plane img{transform:none;filter:none}'
+          ls -la /tmp/*.apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disk-size: 4096M
+          disable-animations: true
+          script: node tools/emulator/perf_ab.js b11=/tmp/b11.apk b12=/tmp/b12.apk nohero=/tmp/nohero.apk noshadow=/tmp/noshadow.apk flat=/tmp/flat.apk
