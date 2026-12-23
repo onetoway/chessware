@@ -195,8 +195,10 @@ input[type=range]{height:44px}
 .sq.dot::after{top:34%;right:34%;bottom:34%;left:34%}
 .sq.ring::after{top:3%;right:3%;bottom:3%;left:3%}
 @supports not (aspect-ratio:1){
-  .board::before,.hero .plane::before{content:"";display:block;padding-top:100%}
-  .hero::before{content:"";display:block;padding-top:56.25%}
+  .board::before{content:"";display:block;padding-top:100%}
+  /* 3D-картинка на главной здесь не рисовалась и в Build 11 (высота 0). Нарисованная программно, она задерживала
+     первый ответ Maia с ~2,5 до ~5,6 с (эмулятор Android 11, WebView 83), поэтому остаётся скрытой. */
+  .hero{display:none}
   .sq i{font-size:9px}
   .sq.ring::after{border-width:3px}
 }

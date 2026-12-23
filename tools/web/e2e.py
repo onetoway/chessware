@@ -1320,7 +1320,9 @@ def build12_old_webview(browser):
     app.reload()
     size = lambda sel: app.js("s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }", sel)
     square = lambda wh: wh[0] >= 200 and abs(wh[0] - wh[1]) <= 2
-    check('старый WebView: картинка на главной не схлопывается', size('.hero')[1] >= 150, size('.hero'))
+    # картинка с 3D-доской тут никогда не рисовалась (в Build 11 высота 0), а нарисованная тормозит первый ответ Maia
+    check('старый WebView: картинки на главной нет, как в Build 11', size('.hero') == [0, 0], size('.hero'))
+    check('старый WebView: кнопки главной на месте', size('#screen [data-go=settings]')[1] > 0, size('#screen [data-go=settings]'))
     app.go('settings')
     app.key('look')
     check('старый WebView: окно на весь экран, доска просмотра квадратная', size('#modal') == [390, 844] and square(size('#lookboard')), (size('#modal'), size('#lookboard')))

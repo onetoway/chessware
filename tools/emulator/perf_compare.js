@@ -72,5 +72,8 @@ async function measure(build) {
   check(`скорость ответа Maia не хуже чем на 15 % (${builds[1].label} ${b.median} мс против ${builds[0].label} ${a.median} мс)`, b.median <= a.median * 1.15);
   check(`память в партии не больше прежней (${b.pss} МБ против ${a.pss} МБ)`, b.pss <= a.pss + 20);
   check(`холодный запуск не хуже чем на 25 % (${b.cold} мс против ${a.cold} мс)`, b.cold <= a.cold * 1.25 + 200);
+  for (const [key, name] of [['first', 'первый ответ после установки'], ['again', 'первый ответ после перезапуска']]) {
+    check(`${name} не хуже чем на 25 % (${b[key]} мс против ${a[key]} мс)`, b[key] <= a[key] * 1.25 + 500);
+  }
   process.exit(require('./cdp').failed ? 1 : 0);
 })().catch(e => { console.log('FAIL ' + e.message); process.exit(1); });
