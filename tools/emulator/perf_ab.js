@@ -54,7 +54,7 @@ async function measure(build) {
 
 (async () => {
   console.log(`МЕТРИКА Android API: ${shell('getprop', 'ro.build.version.sdk').trim()}, ядер: ${shell('nproc').trim()}`);
-  const rows = { [builds[0].label]: [], [builds[1].label]: [] };
+  const rows = Object.fromEntries(builds.map(b => [b.label, []]));
   for (let round = 1; round <= ROUNDS; round++) {
     const order = round % 2 ? builds : [...builds].reverse();
     for (const b of order) {
