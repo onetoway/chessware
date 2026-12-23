@@ -44,16 +44,25 @@ jobs:
             exit 1
           fi
 
+      # Hugging Face ограничивает частые скачивания (429), поэтому модель берётся из кэша, пока не сменится ссылка на неё
+      - name: Кэш модели
+        uses: actions/cache@v5
+        with:
+          path: app/src/main/assets/maia3.onnx
+          key: maia3-923df9a2
+
       - name: Скачать модель
         run: |
           mkdir -p app/src/main/assets
-          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          [ -s app/src/main/assets/maia3.onnx ] || curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
           ls -l app/src/main/assets
 
       - name: Тесты правил, SAN, PGN и FEN (Java)
         run: |
           SRC=app/src/main/java/com/khaos/maiachess
-          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "$ORT_JAR_URL"
+          # Maven Central иногда отвечает 429 машинам GitHub: тогда тот же файл берётся с зеркала Google
+          curl -L --fail --retry 2 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "$ORT_JAR_URL" ||
+            curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "${ORT_JAR_URL/repo1.maven.org/maven-central.storage-download.googleapis.com}"
           javac -encoding UTF-8 -cp /tmp/ort.jar -d /tmp/out $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/Maia.java $SRC/Style.java $SRC/ModelFile.java $SRC/Thinker.java $SRC/StateStore.java tools/*.java
           java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.ChessTest
 
@@ -140,10 +149,17 @@ jobs:
             exit 1
           fi
 
+      # Hugging Face ограничивает частые скачивания (429), поэтому модель берётся из кэша, пока не сменится ссылка на неё
+      - name: Кэш модели
+        uses: actions/cache@v5
+        with:
+          path: app/src/main/assets/maia3.onnx
+          key: maia3-923df9a2
+
       - name: Скачать модель
         run: |
           mkdir -p app/src/main/assets
-          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          [ -s app/src/main/assets/maia3.onnx ] || curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
 
       - name: Собрать APK для x86_64 (только для эмулятора)
         run: gradle assembleDebug --no-daemon -Pabis=arm64-v8a,x86_64
