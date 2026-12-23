@@ -47,13 +47,13 @@ jobs:
       - name: Скачать модель
         run: |
           mkdir -p app/src/main/assets
-          curl -L --fail --retry 3 -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
           ls -l app/src/main/assets
 
       - name: Тесты правил, SAN, PGN и FEN (Java)
         run: |
           SRC=app/src/main/java/com/khaos/maiachess
-          curl -L --fail --retry 3 -o /tmp/ort.jar "$ORT_JAR_URL"
+          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "$ORT_JAR_URL"
           javac -encoding UTF-8 -cp /tmp/ort.jar -d /tmp/out $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/Maia.java $SRC/Style.java $SRC/ModelFile.java $SRC/Thinker.java $SRC/StateStore.java tools/*.java
           java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.ChessTest
 
@@ -143,7 +143,7 @@ jobs:
       - name: Скачать модель
         run: |
           mkdir -p app/src/main/assets
-          curl -L --fail --retry 3 -o app/src/main/assets/maia3.onnx "$MODEL_URL"
+          curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o app/src/main/assets/maia3.onnx "$MODEL_URL"
 
       - name: Собрать APK для x86_64 (только для эмулятора)
         run: gradle assembleDebug --no-daemon -Pabis=arm64-v8a,x86_64
