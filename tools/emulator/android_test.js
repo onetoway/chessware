@@ -259,6 +259,8 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
     for (let i = 0; i < 6; i++) {
       const g = await stored('game');
       const legal = JSON.parse(await evaluate(`Android.info('', '${g.moves.join(' ')}')`)).legal;
+      // ходы наугад: Maia иногда ставит мат раньше, чем набраны все шесть замеров, и ходить больше нечем
+      if (!legal.length) { metric('партия закончилась раньше замеров, набрано ответов', latencies.length); break; }
       const mv = legal.find(m => /^[a-h][27]/.test(m) && m !== 'a2a3') || legal[0];
       const t = Date.now();
       await tap(mv);
