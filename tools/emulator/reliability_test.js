@@ -126,16 +126,19 @@ const only = name => !SECTION || SECTION === name;
       // Дочерний процесс на устройстве ждёт заданное время и убивает приложение, а мы в это же время делаем ход.
       // Время записи хода берём из консоли страницы, время убийства — из часов устройства: одни и те же часы.
       const rows = [];
+      let attempt = 0;
       for (const lead of [0.24, 0.28, 0.32, 0.36, 0.40, 0.44, 0.48, 0.52, 0.56, 0.62, 0.70]) {
         await startLocal(0, false);
         await tap('e2e4');
+        // метка попытки: adb logcat -c чистит не всегда, и без неё читалась запись от прошлой попытки
+        const mark = `${Date.now()}-${++attempt}`;
         // момент, когда вторая запись партии уже лежит в файле приложения (вызов моста вернулся): считаем его моментом сохранения
-        await evaluate(`(() => { if (window.__proxied) return 1; window.__proxied = true; const real = window.Android;
+        await evaluate(`(() => { window.__mark = '${mark}'; if (window.__proxied) return 1; window.__proxied = true; const real = window.Android;
           window.Android = new Proxy(real, { get(target, name) {
             const value = target[name];
             if (name === 'saveState') return function (key, text, time) {
               const result = value.call(target, key, text, time);
-              if (key === 'game') { try { if (JSON.parse(text).moves.length === 2) console.log('SAVED2 ' + Date.now()); } catch (e) {} }
+              if (key === 'game') { try { if (JSON.parse(text).moves.length === 2) console.log('SAVED2 ' + window.__mark + ' ' + Date.now() + ' ' + result); } catch (e) {} }
               return result; };
             return typeof value === 'function' ? value.bind(target) : value; } });
           return 1; })()`);
@@ -150,7 +153,9 @@ const only = name => !SECTION || SECTION === name;
         await done;
         const killedAt = Number((/\d{13}/.exec(out) || [])[0]);
         const log = adb('logcat', '-d', '-s', 'chromium:I');
-        const savedAt = Number((/SAVED2 (\d{13})/.exec(log) || [])[1]);
+        const saved = new RegExp(`SAVED2 ${mark} (\\d{13}) (true|false)`).exec(log) || [];
+        const savedAt = saved[2] === 'false' ? NaN : Number(saved[1]);
+        if (saved[2] === 'false') check(`копия партии записалась в файл (попытка ${attempt})`, false, 'saveState вернул false');
         for (let i = 0; i < 20 && pid(); i++) await sleep(250);
         await restart();
         const g = await stored('game');
