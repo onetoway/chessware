@@ -643,11 +643,44 @@ public final class ChessTest {
         }
 
         @Override
-        public String choose(String fen, String moves, int elo, String style) throws Exception {
+        public String choose(String fen, String moves, int elo, String style, Thinker.Ticket ticket) throws Exception {
             gate();
             if (fail) throw new IllegalStateException("Maia упала: 'x'\n");
             return "e2e4";
         }
+    }
+
+    /** Движок, расчёт которого кончается, только когда его прервут. */
+    private static final class Stoppable implements Thinker.Engine {
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
+
+        @Override
+        public void prepare() {
+        }
+
+        @Override
+        public String choose(String fen, String moves, int elo, String style, Thinker.Ticket ticket) throws Exception {
+            ticket.onCancel(stopped::countDown);
+            entered.countDown();
+            if (!stopped.await(3, java.util.concurrent.TimeUnit.SECONDS)) return "a1a1";
+            throw new IllegalStateException("прервано");
+        }
+    }
+
+    /** Движок, расчёт которого сразу падает. */
+    private static Thinker.Engine throwing(Throwable failure) {
+        return new Thinker.Engine() {
+            @Override
+            public void prepare() {
+            }
+
+            @Override
+            public String choose(String fen, String moves, int elo, String style, Thinker.Ticket ticket) throws Exception {
+                if (failure instanceof Error) throw (Error) failure;
+                throw (Exception) failure;
+            }
+        };
     }
 
     private static void thinker() {
@@ -722,6 +755,84 @@ public final class ChessTest {
             check("Maia: вытесненный запрос не считается, нужный отвечает",
                     !p.got.contains("move 9 e2e4") && p.got.contains("move 10 e2e4"), p.got.toString());
 
+            // Build 13: запрос вытеснен, пока Maia уже считала: ни ход, ни ошибка странице не уходят
+            for (boolean fail : new boolean[]{false, true}) {
+                p = new Probe();
+                Slow stale = new Slow(fail, false);
+                t.think(ex, stale, p, "", "", 1500, "balanced", 20);
+                await(stale.entered);
+                t.think(ex, Slow.open(), p, "", "", 1500, "balanced", 21);
+                stale.release.countDown();
+                drain(ex);
+                check("Maia: " + (fail ? "ошибка" : "ответ") + " запроса, вытесненного во время расчёта, странице не отправляется",
+                        p.got.equals(java.util.List.of("move 21 e2e4")), p.got.toString());
+            }
+
+            // нехватка памяти объясняется по-человечески, а не английским текстом или «null»
+            for (Throwable failure : new Throwable[]{new OutOfMemoryError(), new OutOfMemoryError("Failed to allocate a 123 byte allocation"),
+                    new IllegalStateException("Failed to allocate memory for requested buffer of size 5")}) {
+                p = new Probe();
+                t.think(ex, throwing(failure), p, "", "", 1500, "balanced", 22);
+                drain(ex);
+                check("Maia: нехватка памяти названа прямо (" + failure.getClass().getSimpleName() + ")",
+                        p.got.equals(java.util.List.of("error 22 не хватило памяти")), p.got.toString());
+            }
+            p = new Probe();
+            t.think(ex, throwing(new NullPointerException()), p, "", "", 1500, "balanced", 23);
+            drain(ex);
+            check("Maia: ошибка без текста не превращается в null", p.got.equals(java.util.List.of("error 23 NullPointerException")), p.got.toString());
+
+            // пачка запросов подряд: очередь не растёт впустую, отвечает только последний
+            p = new Probe();
+            Stoppable first30 = new Stoppable();
+            int[] computed = {0};
+            t.think(ex, first30, p, "", "", 1500, "balanced", 100);
+            await(first30.entered);
+            for (int i = 101; i <= 150; i++) {
+                t.think(ex, new Thinker.Engine() {
+                    @Override
+                    public void prepare() {
+                    }
+
+                    @Override
+                    public String choose(String fen, String moves, int elo, String style, Thinker.Ticket ticket) {
+                        computed[0]++;
+                        return "e2e4";
+                    }
+                }, p, "", "", 1500, "balanced", i);
+            }
+            drain(ex);
+            check("Maia: из 50 запросов подряд считается и отвечает только нужный",
+                    computed[0] <= 2 && p.got.get(p.got.size() - 1).equals("move 150 e2e4") && p.got.size() <= computed[0],
+                    computed[0] + " " + p.got);
+
+            // отмена прерывает идущий расчёт: новым запросом, страницей, отменой и закрытием
+            String[] how = {"новый запрос", "новая страница", "отмена"};
+            for (int i = 0; i < how.length; i++) {
+                p = new Probe();
+                Stoppable stuck = new Stoppable();
+                t.think(ex, stuck, p, "", "", 1500, "balanced", 30 + i);
+                await(stuck.entered);
+                if (i == 0) t.think(ex, Slow.open(), p, "", "", 1500, "balanced", 40);
+                else if (i == 1) t.newPage();
+                else t.cancel();
+                drain(ex);
+                check("Maia: расчёт прерывается (" + how[i] + ")", stuck.stopped.getCount() == 0
+                        && p.got.equals(i == 0 ? java.util.List.of("move 40 e2e4") : java.util.List.<String>of()), p.got.toString());
+            }
+            // отменили раньше, чем движок успел сказать, как его прерывать
+            Thinker.Ticket early = new Thinker.Ticket();
+            early.cancel();
+            int[] stops = {0};
+            early.onCancel(() -> stops[0]++);
+            check("Maia: отмена до начала расчёта прерывает его сразу", stops[0] == 1);
+            // после конца расчёта прерывать нечего: тот объект уже закрыт
+            Thinker.Ticket late2 = new Thinker.Ticket();
+            late2.onCancel(() -> stops[0]++);
+            late2.done();
+            late2.cancel();
+            check("Maia: законченный расчёт не прерывается", stops[0] == 1);
+
             // закрытие приложения
             p = new Probe();
             Slow closing = new Slow(false, false);
@@ -729,7 +840,7 @@ public final class ChessTest {
             t.think(ex, closing, p, "", "", 1500, "balanced", 11);
             await(closing.entered);
             t.think(ex, queued, p, "", "", 1500, "balanced", 12);
-            t.cancelAll();
+            t.cancel();
             closing.release.countDown();
             queued.release.countDown();
             drain(ex);

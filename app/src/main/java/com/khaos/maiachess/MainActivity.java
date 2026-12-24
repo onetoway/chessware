@@ -210,7 +210,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
         }
-        thinker.cancelAll();
+        thinker.cancel();
         worker.execute(() -> {
             try {
                 if (maia != null) maia.close();
@@ -251,13 +251,13 @@ public final class MainActivity extends Activity {
         }
 
         @Override
-        public String choose(String fen, String moves, int elo, String style) throws Exception {
+        public String choose(String fen, String moves, int elo, String style, Thinker.Ticket ticket) throws Exception {
             Style character = Style.parse(style);
             Chess.Game game = Rules.replay(fen, moves);
             if (game.plies() != Rules.count(moves)) {
                 throw new IllegalStateException("Партия повреждена");
             }
-            return Chess.uci(maia.chooseMove(game.position(), elo, character));
+            return Chess.uci(maia.chooseMove(game.position(), elo, character, ticket));
         }
     };
 
@@ -319,6 +319,12 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void think(String fen, String moves, int elo, String style, int request) {
             thinker.think(worker, engine, sink, fen, moves, elo, style, request);
+        }
+
+        /** Страница больше не ждёт ответ: отмена хода, уход с доски, конец партии. */
+        @JavascriptInterface
+        public void cancelThink() {
+            thinker.cancel();
         }
 
         @JavascriptInterface

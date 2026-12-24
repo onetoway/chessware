@@ -60,7 +60,11 @@ public final class Maia implements AutoCloseable {
 
     /** Логиты модели для каждого из ходов legal (в том же порядке). */
     public double[] scores(Chess.Position p, List<Integer> legal, int elo) throws OrtException {
-        float[] logits = policy(p, elo);
+        return scores(p, legal, elo, null);
+    }
+
+    private double[] scores(Chess.Position p, List<Integer> legal, int elo, Thinker.Ticket ticket) throws OrtException {
+        float[] logits = policy(p, elo, ticket);
         double[] scores = new double[legal.size()];
         for (int i = 0; i < scores.length; i++) scores[i] = logits[moveIndex(legal.get(i), p.white)];
         return scores;
@@ -73,9 +77,14 @@ public final class Maia implements AutoCloseable {
 
     /** Ход с характером; Elo влияет только на вход модели. */
     public int chooseMove(Chess.Position p, int elo, Style style) throws OrtException {
+        return chooseMove(p, elo, style, (Thinker.Ticket) null);
+    }
+
+    /** То же с возможностью прервать расчёт через ticket. */
+    int chooseMove(Chess.Position p, int elo, Style style, Thinker.Ticket ticket) throws OrtException {
         List<Integer> legal = p.legalMoves();
         if (legal.isEmpty()) throw new IllegalStateException("Нет легальных ходов");
-        return style.choose(p, legal, scores(p, legal, elo), random);
+        return style.choose(p, legal, scores(p, legal, elo, ticket), random);
     }
 
     /** temperature <= 0 всегда берёт самый вероятный ход (для проверок модели). */
@@ -89,16 +98,18 @@ public final class Maia implements AutoCloseable {
         return legal.get(best);
     }
 
-    private float[] policy(Chess.Position p, int elo) throws OrtException {
+    private float[] policy(Chess.Position p, int elo, Thinker.Ticket ticket) throws OrtException {
         float[] rating = {elo};
         try (OnnxTensor tokens = OnnxTensor.createTensor(env, FloatBuffer.wrap(encode(p)), new long[]{1, 64, 12});
              OnnxTensor self = OnnxTensor.createTensor(env, FloatBuffer.wrap(rating), new long[]{1});
-             OnnxTensor oppo = OnnxTensor.createTensor(env, FloatBuffer.wrap(rating.clone()), new long[]{1})) {
+             OnnxTensor oppo = OnnxTensor.createTensor(env, FloatBuffer.wrap(rating.clone()), new long[]{1});
+             OrtSession.RunOptions run = new OrtSession.RunOptions()) {
             Map<String, OnnxTensor> inputs = new HashMap<>();
             inputs.put("tokens", tokens);
             inputs.put("elo_self", self);
             inputs.put("elo_oppo", oppo);
-            try (OrtSession.Result result = session.run(inputs)) {
+            if (ticket != null) ticket.onCancel(() -> terminate(run));
+            try (OrtSession.Result result = session.run(inputs, run)) {
                 float[][] logits = (float[][]) result.get("logits_move")
                         .orElseThrow(() -> new IllegalStateException("Нет выхода logits_move"))
                         .getValue();
@@ -106,7 +117,17 @@ public final class Maia implements AutoCloseable {
                     throw new IllegalStateException("Неожиданный размер словаря: " + logits[0].length);
                 }
                 return logits[0];
+            } finally {
+                if (ticket != null) ticket.done();   // до закрытия run: отмена не должна тронуть закрытый объект
             }
+        }
+    }
+
+    private static void terminate(OrtSession.RunOptions run) {
+        try {
+            run.setTerminate(true);
+        } catch (OrtException ignored) {
+            // не получилось прервать: расчёт дойдёт до конца, а ответ всё равно отбросят
         }
     }
 

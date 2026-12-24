@@ -316,6 +316,34 @@ const only = name => !SECTION || SECTION === name;
     });
   }
 
+  // ---------- очередь запросов и отмена на настоящей модели (Build 13) ----------
+  if (only('queue')) {
+    await scenario('Пачка запросов и отмена: отвечает только нужный расчёт', async () => {
+      await toHome();
+      await evaluate(`(() => {
+        window.__got = [];
+        window.__app = { move: App.onBotMove, error: App.onBotError };
+        App.onBotMove = (id, uci) => window.__got.push('move ' + id);
+        App.onBotError = (id, message) => window.__got.push('error ' + id + ' ' + message);
+        for (let i = 1; i <= 8; i++) Android.think('', '', 1500, 'balanced', 900000 + i);
+        return 1;
+      })()`);
+      await until('ответ на последний запрос', "window.__got.some(x => x.endsWith('900008'))", 90);
+      await sleep(2000);
+      const burst = await evaluate("window.__got.join(', ')");
+      check('из 8 запросов подряд отвечает только последний', burst === 'move 900008', burst);
+      await evaluate("window.__got = []; Android.think('', '', 1500, 'balanced', 900009); Android.cancelThink(); 1");
+      await sleep(4000);
+      const cancelled = await evaluate("window.__got.join(', ')");
+      check('отменённый расчёт ничего не присылает', cancelled === '', cancelled);
+      await evaluate("Android.think('', '', 1500, 'balanced', 900010); 1");
+      await until('ответ после отмены', "window.__got.length > 0", 90);
+      const after = await evaluate("window.__got.join(', ')");
+      check('после отмены модель отвечает на новый запрос', after === 'move 900010', after);
+      await evaluate('App.onBotMove = window.__app.move; App.onBotError = window.__app.error; 1');
+    });
+  }
+
   // ---------- пересоздание Activity ----------
   if (only('config')) {
     await scenario('Смена размера шрифта не пересоздаёт Activity', async () => {

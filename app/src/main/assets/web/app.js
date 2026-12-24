@@ -81,9 +81,28 @@
     if (p) p.catch(() => {});
   }
 
-  const savePrefs = () => store.save('prefs', prefs);
-  function save() { lastSave = performance.now(); if (game) store.save('game', game); }
-  function saveHistory() { store.save('history', history); }
+  // что не удалось записать (чаще всего нет места): повторяем, пока не получится, и не молчим об этом
+  const unsaved = new Map();
+  function persist(key, value) {
+    if (store.save(key, value)) unsaved.delete(key); else unsaved.set(key, value);
+    let el = document.getElementById('savewarn');
+    if (!el) {
+      if (!unsaved.size) return;
+      el = document.createElement('div');
+      el.id = 'savewarn';
+      el.setAttribute('role', 'alert');
+      el.textContent = 'Партия не сохраняется — освободи место на телефоне';
+      document.body.appendChild(el);
+    }
+    el.hidden = !unsaved.size;
+    document.body.classList.toggle('unsaved', !!unsaved.size);
+  }
+  const retrySaves = () => unsaved.forEach((value, key) => persist(key, value));
+  setInterval(retrySaves, 3000);
+
+  const savePrefs = () => persist('prefs', prefs);
+  function save() { lastSave = performance.now(); if (game) persist('game', game); }
+  function saveHistory() { persist('history', history); }
 
   // ---------- общие куски ----------
 
@@ -406,6 +425,8 @@
   const mateResult = () => local(game) ? (state.white ? 'loss' : 'win') : (humanTurn() ? 'loss' : 'win');
 
   function cancelBot() {
+    // ждать этот ответ больше некому: пусть Java прервёт расчёт
+    if (thinking && window.Android.cancelThink) window.Android.cancelThink();
     request++;
     clearTimeout(watchdog);
     thinking = false;

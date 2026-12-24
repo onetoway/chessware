@@ -30,6 +30,7 @@ window.Android = {
   checkFen: fen => get('/checkFen', { fen }),
   pgn: (fen, moves, date, round, white, black, result, whiteElo, blackElo, timeControl, termination, maiaStyle) =>
     get('/pgn', { fen, moves, date, round, white, black, result, whiteElo, blackElo, timeControl, termination, maiaStyle }),
+  cancelThink() { engine.cancels = (engine.cancels || 0) + 1; },
   think(fen, moves, elo, style, id) {
     engine.calls.push({ fen, moves, elo, style, id });
     if (engine.mode === 'silent') return;
@@ -481,6 +482,96 @@ def maia_failures(browser):
     pending = app.js('engine.calls.at(-1).id')
     app.js('id => App.onBotMove(id, "d7d5")', pending)
     check('ответ после отмены игнорируется', app.game()['moves'] == [])
+    app.close()
+
+
+def build13_cancel(browser):
+    """Расчёт, ответ которого уже не нужен, отменяется, а не досчитывается впустую."""
+    app = App(browser, storage={})
+    app.start('w', 0)
+    app.js("engine.mode = 'silent'")
+    app.move('e2e4')
+    app.run(1000)
+    cancels = lambda: app.js('engine.cancels || 0')
+    before = cancels()
+    app.go('undo')
+    check('отмена хода отменяет расчёт Maia', cancels() > before)
+    app.move('d2d4')
+    app.run(1000)
+    before = cancels()
+    app.go('home')
+    check('уход с доски отменяет расчёт Maia', cancels() > before)
+    app.go('resume')
+    app.run(1000)
+    before = cancels()
+    app.run(91000)
+    check('молчащая Maia: расчёт отменяется перед повтором', cancels() > before and 'не отвечает' in app.status(), app.status())
+    app.close()
+
+
+def build13_long_game(browser):
+    """Долгая партия: сохраняется, возвращается после перезагрузки и принимает ход."""
+    app = App(browser, storage={})
+    moves = app.js("""() => {   // детерминированная длинная партия без окончания
+      const list = [];
+      let seed = 7;
+      while (list.length < 240) {
+        const legal = JSON.parse(Android.info('', list.join(' '))).legal;
+        const start = seed = (seed * 31 + 11) % 1009;
+        let next = null;
+        for (let i = 0; i < legal.length && !next; i++) {
+          const m = legal[(start + i) % legal.length];
+          if (JSON.parse(Android.info('', [...list, m].join(' '))).status === 'playing') next = m;
+        }
+        if (!next) break;
+        list.push(next);
+      }
+      return list;
+    }""")
+    app.close()
+    check('длинная партия для проверки собрана', len(moves) >= 200, len(moves))
+    app = App(browser, storage={'game': saved_game(moves=moves, base=0, mode='local')})
+    check('долгая партия читается целиком', app.game()['moves'] == moves, len(app.game()['moves']))
+    app.go('resume')
+    legal = app.js('m => JSON.parse(Android.info("", m.join(" "))).legal', moves)
+    app.move(legal[0])
+    app.reload()
+    check('и после хода и перезагрузки все ходы на месте', len(app.game()['moves']) == len(moves) + 1, len(app.game()['moves']))
+    app.close()
+
+
+def build13_save_failures(browser):
+    """Нет места: пользователь видит это, а не теряет партию молча."""
+    app = App(browser, storage={})
+    warning = app.page.locator('#savewarn')
+    app.start('w', 0)
+    check('пока всё сохраняется, предупреждения нет', not warning.is_visible())
+    app.js('() => { window.__refuseFiles = true; }')
+    app.exchange('e2e4', 'e7e5')
+    check('запись не удалась: предупреждение на экране', warning.is_visible() and 'не сохраняется' in warning.inner_text())
+    check('партия при этом не останавливается', app.game()['moves'] == ['e2e4', 'e7e5'])
+    top = app.page.locator('#screen .bar').bounding_box()['y']
+    bottom = warning.bounding_box()['y'] + warning.bounding_box()['height']
+    check('предупреждение не накрывает кнопки доски', bottom <= top, f'{bottom} > {top}')
+    app.shot('save-failed')
+    app.go('menu')
+    app.act('home')
+    check('предупреждение видно и на главном экране', warning.is_visible())
+    app.js('() => { window.__refuseFiles = false; }')
+    app.run(4000)
+    check('место освободили: запись повторяется сама и предупреждение уходит', not warning.is_visible())
+    check('и партия легла в файл', 'e7e5' in app.js("sessionStorage.getItem('file:game') || ''"))
+
+    # итог партии не записался в историю: повторная запись его не теряет
+    app.go('resume')
+    app.js('() => { window.__refuseFiles = true; }')
+    app.go('end')
+    app.act('yes')
+    app.run(1000)
+    check('история не записалась: в файле её нет', 'resign' not in app.js("sessionStorage.getItem('file:history') || ''"))
+    app.js('() => { window.__refuseFiles = false; }')
+    app.run(4000)
+    check('после освобождения места история дописывается', 'resign' in app.js("sessionStorage.getItem('file:history') || ''"))
     app.close()
 
 
@@ -1342,7 +1433,7 @@ def build12_old_webview(browser):
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     groups = [clocks, endings, fen_import, pgn_export, custom_time, maia_failures, storage_and_history,
-              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable, build12_look, build12_look_in_game, build12_licenses, build12_legibility, build12_old_webview]
+              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable, build12_look, build12_look_in_game, build12_licenses, build12_legibility, build12_old_webview, build13_cancel, build13_long_game, build13_save_failures]
     wanted = sys.argv[1:]
     for group in groups:
         if wanted and group.__name__ not in wanted:

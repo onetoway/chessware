@@ -292,6 +292,45 @@ test('durable: сломанный мост не роняет страницу', 
   assert.equal(s.getItem('game'), gameJson(['e2e4', 'e7e5']));
 });
 
+// ---------- Build 13: сохранность данных ----------
+
+test('durable: файл не записался (нет места) — save() говорит об этом, даже если localStorage принял', () => {
+  const data = {};
+  const store = Store.open(Store.durable(fakeStorage(data), () => fakeAndroid(new Map(), { refuse: true }), () => 7));
+  assert.equal(store.save('history', [record7(1)]), false);
+  assert.ok(data.history.includes('e2e4'), 'в localStorage значение всё равно есть');
+  assert.equal(Store.open(Store.durable(fakeStorage({}), () => fakeAndroid(), () => 7)).save('history', []), true);
+  assert.equal(Store.open(Store.durable(fakeStorage({}), () => undefined, () => 7)).save('history', []), true, 'без Android всё по-прежнему');
+});
+
+test('durable: свежий по времени, но битый файл не затирает целую копию и сам чинится', () => {
+  const android = fakeAndroid(new Map([['game', { time: 2000, value: '{обрывок' }]]));
+  const data = { game: gameJson(['e2e4']), 'ts:game': '1000' };
+  const store = Store.open(Store.durable(fakeStorage(data), () => android, () => 3000));
+  assert.deepEqual(store.game().moves, ['e2e4']);
+  assert.equal(android.files.get('game').value, gameJson(['e2e4']));
+});
+
+test('durable: сырая копия .bak восстанавливается из файла, хотя это не JSON', () => {
+  const android = fakeAndroid(new Map([['game.bak', { time: 2000, value: '{новее' }]]));
+  const data = { 'game.bak': '{старее', 'ts:game.bak': '1000' };
+  Store.durable(fakeStorage(data), () => android, () => 3000);
+  assert.equal(data['game.bak'], '{новее');
+});
+
+test('durable: часы телефона перевели назад — новая запись всё равно свежее старой', () => {
+  const android = fakeAndroid();
+  let t = 5000;
+  const data = {};
+  const first = Store.durable(fakeStorage(data), () => android, () => t);
+  first.setItem('game', gameJson(['e2e4']));
+  const flushed = { ...data };          // это Chromium успел сбросить на диск
+  t = 3000;                             // часы перевели назад
+  first.setItem('game', gameJson(['e2e4', 'e7e5']));
+  const store = Store.open(Store.durable(fakeStorage(flushed), () => android, () => 3100));
+  assert.deepEqual(store.game().moves, ['e2e4', 'e7e5']);
+});
+
 test('durable: копии .bak тоже сохраняются', () => {
   const android = fakeAndroid();
   const data = { game: '{"x":1}' };

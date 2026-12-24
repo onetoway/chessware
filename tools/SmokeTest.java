@@ -12,6 +12,20 @@ public final class SmokeTest {
                     "f3g5");
             expect(maia, "чёрные берут зевнутого ферзя", "rnbqkb1r/pppp1ppp/5n2/4p3/4P1Q1/8/PPPP1PPP/RNB1KBNR b KQkq - 0 1",
                     "f6g4");
+            cancelled(maia);
+            expect(maia, "после прерванного расчёта модель отвечает", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    "e2e4", "d2d4", "g1f3", "c2c4");
+        }
+    }
+
+    private static void cancelled(Maia maia) {
+        Thinker.Ticket ticket = new Thinker.Ticket();
+        ticket.cancel();
+        try {
+            maia.chooseMove(Chess.Position.start(), 1500, Style.BALANCED, ticket);
+            throw new AssertionError("Отменённый расчёт всё равно дошёл до ответа");
+        } catch (ai.onnxruntime.OrtException expected) {
+            System.out.println("отменённый расчёт прерван: " + expected.getMessage());
         }
     }
 

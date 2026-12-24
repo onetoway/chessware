@@ -84,7 +84,7 @@
   function open(storage) {
     const raw = key => { try { return storage.getItem(key); } catch (e) { return null; } };
     const parse = text => { try { return JSON.parse(text); } catch (e) { return undefined; } };
-    const write = (key, text) => { try { storage.setItem(key, text); return true; } catch (e) { return false; } };
+    const write = (key, text) => { try { return storage.setItem(key, text) !== false; } catch (e) { return false; } };
     const save = (key, value) => write(key, JSON.stringify(value));
     const backup = key => { const text = raw(key); if (text !== null) write(`${key}.bak`, text); };
 
@@ -158,7 +158,9 @@
       for (const key of MIRRORED) {
         const local = read(key), file = load(key), ts = stamp(key);
         if (file && file.value !== local) {
-          const newer = file.time > ts || local === null || (!jsonOk(local) && jsonOk(file.value));
+          // битый файл не вытесняет целое значение, как бы свеж он ни был; в .bak лежит сырой текст, его не проверяем
+          const usable = key.endsWith('.bak') || jsonOk(file.value);
+          const newer = local === null || usable && (file.time > ts || !key.endsWith('.bak') && !jsonOk(local));
           if (newer) {
             try { storage.setItem(key, file.value); storage.setItem('ts:' + key, String(file.time)); } catch (e) { /* файл останется главным */ }
             continue;
@@ -173,13 +175,17 @@
 
     return {
       getItem: key => storage.getItem(key),
+      /** false: значение принято только localStorage, файл не записался (чаще всего нет места). */
       setItem(key, value) {
-        const time = clock();
+        // метка не убывает, даже если часы телефона перевели назад
+        const time = Math.max(clock(), stamp(key) + 1);
         let failure = null;
         try { storage.setItem(key, value); storage.setItem('ts:' + key, String(time)); } catch (e) { failure = e; }
         let saved = false;
-        if (MIRRORED.includes(key) && bridge()) { try { saved = bridge().saveState(key, String(value), String(time)) === true; } catch (e) { saved = false; } }
+        const mirrored = MIRRORED.includes(key) && !!bridge();
+        if (mirrored) { try { saved = bridge().saveState(key, String(value), String(time)) === true; } catch (e) { saved = false; } }
         if (failure && !saved) throw failure;
+        return saved || !mirrored;
       }
     };
   }

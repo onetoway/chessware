@@ -43,6 +43,22 @@ async function freshStart() {
     metric('размер модели на устройстве, байт', size(MODEL));
   });
 
+  await scenario('Модель: копия на устройстве повреждена, размер прежний', async () => {
+    const before = size(MODEL);
+    if (!before) { skipped('повреждённая модель', 'копии модели на устройстве нет'); return; }
+    shell('am', 'force-stop', PKG);
+    shell('run-as', PKG, 'dd', 'if=/dev/zero', `of=files/${MODEL}`, 'bs=1048576', 'count=1', 'conv=notrunc');
+    check('начало файла модели испорчено, размер не изменился', size(MODEL) === before, `${before} → ${size(MODEL)}`);
+    launch();
+    await sleep(2000);
+    await reconnect();
+    await until('интерфейс', "!!window.App && !!document.querySelector('.logo')", 40);
+    await startMaia();
+    await maiaAnswers('e2e4', 180);
+    const head = shell('run-as', PKG, 'od', '-An', '-tx1', '-N', '8', `files/${MODEL}`).replace(/\s+/g, '');
+    check('повреждённая копия заменена целой, Maia отвечает', size(MODEL) === before && /[1-9a-f]/.test(head), `${size(MODEL)} ${head}`);
+  });
+
   await scenario('Модель: на устройстве не хватает места', async () => {
     await freshStart();
     const df = shell('df', '-k', '/data').trim().split('\n').pop().trim().split(/\s+/);
