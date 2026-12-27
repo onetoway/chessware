@@ -37,6 +37,9 @@ public final class Maia implements AutoCloseable {
     /** Рабочие настройки ONNX Runtime приложения. */
     static void configure(OrtSession.SessionOptions options, int threads) throws OrtException {
         options.setIntraOpNumThreads(threads);
+        // Без этого потоки после расчёта ещё крутятся вхолостую и тратят батарею. Замер PerfBench (x86, 4 потока):
+        // ответ те же 63 мс, процессорное время на ход 385 -> 204 мс, оценки ходов совпадают.
+        options.addConfigEntry("session.intra_op.allow_spinning", "0");
         // План выделения памяти под известные формы тензоров держал лишние ~270 МБ резидентной памяти
         // без выигрыша по скорости (замер на эмуляторе, медиана ответа та же). Арену CPU не трогаем:
         // без неё ответ медленнее на ~40 %.

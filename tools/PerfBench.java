@@ -44,7 +44,7 @@ public final class PerfBench {
         v.put(BASE, o -> { });
         v.put("1-поток", o -> o.setIntraOpNumThreads(1));
         v.put("2-потока", o -> o.setIntraOpNumThreads(2));
-        v.put("без-ожидания-в-цикле", o -> o.addConfigEntry("session.intra_op.allow_spinning", "0"));
+        v.put("с-ожиданием-в-цикле", o -> o.addConfigEntry("session.intra_op.allow_spinning", "1"));
         v.put("базовые-оптимизации", o -> o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT));
         v.put("без-арены", o -> o.setCPUArenaAllocator(false));
         v.put("с-планом-памяти", o -> o.setMemoryPatternOptimization(true));

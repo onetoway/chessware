@@ -284,14 +284,16 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
       await toHome();
       return;
     }
-    // на API 30 первое нажатие не закрыло диалог: даём списку устояться, берём свежие координаты и повторяем,
-    // каждый раз записывая в журнал, что нажимали и что было на экране
+    // на API 30 диалог открывается плиткой, и нажатие по подписи под значком не выбирает файл:
+    // переключаем на список, берём свежие координаты и записываем в журнал, что нажимали
     for (let attempt = 1; attempt <= 3 && !ours(); attempt++) {
       await sleep(2000);
+      const listView = nodes().find(n => /(text|content-desc)="(List view|Список)"/.test(n));
+      if (listView) await tapNode(listView);
       all = nodes();
       const target = all.find(n => n.includes(`text="${file}"`));
       if (!target) break;
-      console.log(`нажимаем (попытка ${attempt}): ${target.slice(0, 300)}`);
+      console.log(`нажимаем (попытка ${attempt}${listView ? ', после переключения на список' : ''}): ${/bounds="[^"]+"/.exec(target)[0]}`);
       await tapNode(target);
       for (let i = 0; i < 5 && !ours(); i++) await sleep(1000);
     }
