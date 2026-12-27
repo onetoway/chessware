@@ -1,10 +1,15 @@
 name: Build APK
 
-# Только main: номер релиза build-N = номер запуска этого файла + 11 (сборки 1-11 были в прежнем репозитории).
+# Пуш в main только проверяет. Релиз выходит лишь при ручном запуске с включённой галочкой publish.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Выложить релиз в Releases (без галочки только проверки и APK)
+        type: boolean
+        default: false
 
 jobs:
   checks:
@@ -12,11 +17,14 @@ jobs:
     secrets: inherit
 
   release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+
       - uses: actions/download-artifact@v5
         with:
           name: apk
@@ -25,9 +33,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          TAG=$(bash tools/release_tag.sh)   # остановит релиз, если такая версия уже выпущена
           cp app-debug.apk chessware.apk
-          N=$(( ${{ github.run_number }} + 11 ))   # тот же номер, что versionCode
-          gh release create "build-$N" chessware.apk \
+          gh release create "$TAG" chessware.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "Chessware, сборка $N" \
+            --title "Chessware, сборка ${TAG#build-}" \
             --notes "Скачайте chessware.apk и установите на телефон."

@@ -25,6 +25,11 @@ async function seed() {
   await toHome();
   await click('[data-go=settings]');
   await click('[data-a=toggle]');
+  // не вид по умолчанию: проверяем, что выбор фигур и доски тоже переживает обновление
+  await click('[data-k=look]');
+  await click('[data-k=set][data-v=cburnett]');
+  await click('[data-k=bd][data-v=green]');
+  await click('[data-k=back]');
   await click('[data-a=ok]');
   // 4) текущая незаконченная партия вдвоём
   await startLocal(1, false);
@@ -36,6 +41,7 @@ async function seed() {
   const prefs = JSON.parse(snap.prefs), game = JSON.parse(snap.game), history = JSON.parse(snap.history);
   check('исходные данные собраны: звук выключен, режим «Вдвоём», 3 + 0', prefs.sound === false && prefs.mode === 'local' && prefs.time === 1, snap.prefs);
   check('исходные данные собраны: в истории партии, текущая партия из трёх ходов', history.length >= 2 && game.moves.join(' ') === 'e2e4 e7e5 g1f3', `${history.length} / ${game.moves}`);
+  check('исходные данные собраны: свои фигуры и доска', prefs.pieces === 'cburnett' && prefs.board === 'green', snap.prefs);
   fs.writeFileSync(SNAP, JSON.stringify({ snap, model: modelStat(), version: shell('dumpsys', 'package', PKG).match(/versionCode=(\d+)/)?.[1] }));
   metric('сборка до обновления, versionCode', JSON.parse(fs.readFileSync(SNAP, 'utf8')).version);
   await sleep(7000);   // дать Chromium сбросить хранилище на диск: здесь проверяется обновление, а не задержка записи
@@ -47,7 +53,7 @@ async function verify() {
   const version = shell('dumpsys', 'package', PKG).match(/versionCode=(\d+)/)?.[1];
   metric('сборка после обновления, versionCode', version);
   check('versionCode вырос (это действительно обновление)', Number(version) > Number(before.version), `${before.version} → ${version}`);
-  // Приложение при каждом запуске перечитывает историю и записывает заново (так делает и Build 11), порядок ключей при этом
+  // Приложение при каждом запуске перечитывает историю и записывает заново (так делала и Build 12), порядок ключей при этом
   // может смениться. Важно, чтобы не изменилось и не пропало ни одно значение: сравниваем содержимое, а не байты.
   const canonical = text => JSON.stringify(JSON.parse(text), (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
   metric('история: тот же текст байт в байт', now.history === before.snap.history);
@@ -63,8 +69,8 @@ async function verify() {
   metric('модель до/после обновления (размер, время изменения)', `${before.model} / ${modelStat()}`);
   check('файл модели на месте и не пересоздавался (то же время изменения)', modelStat() === before.model, `${before.model} → ${modelStat()}`);
 
-  check('после обновления вид как в Build 11: базовые фигуры и серая доска',
-    await evaluate("document.documentElement.style.getPropertyValue('--sq-d') === '#6b6b6b' && /^pieces\\/w.\\.svg$/.test(document.querySelector('.hero img[src*=\"/w\"]').getAttribute('src'))"));
+  check('после обновления выбранные фигуры и доска на месте',
+    await evaluate("document.documentElement.style.getPropertyValue('--sq-d') === '#769656' && !!document.querySelector('.hero img[src^=\"pieces/cburnett/w\"]')"));
 
   await scenario('после обновления: продолжить партию и сыграть с Maia', async () => {
     await click('[data-go=resume]');

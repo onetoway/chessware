@@ -70,8 +70,8 @@ if [ -n "$OLD" ]; then
   start_app || exit 1
   node tools/emulator/update_test.js verify || STATUS=1
 
-  echo "=== сравнение скорости и памяти: Build 11 и Build 12 по очереди на одном эмуляторе"
-  node tools/emulator/perf_compare.js "build11=$OLD" "build12=$APK" 3 || STATUS=1
+  echo "=== сравнение скорости и памяти: Build 12 и Build 13 по очереди на одном эмуляторе"
+  node tools/emulator/perf_compare.js "build12=$OLD" "build13=$APK" 3 || STATUS=1
 fi
 
 if [ "$STATUS" -ne 0 ]; then

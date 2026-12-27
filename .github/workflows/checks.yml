@@ -73,6 +73,9 @@ jobs:
           python3 tools/diff_check.py < /tmp/diff.jsonl
           java -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.DiffGen 2 600 | python3 tools/diff_check.py
 
+      - name: Тег релиза
+        run: bash tools/release_tag_test.sh
+
       - name: Тесты часов и хранилища (Node)
         run: node --test tools/web/unit.test.js tools/web/look.test.js
 
@@ -100,6 +103,20 @@ jobs:
 
       - name: Собрать APK
         run: gradle assembleDebug --no-daemon
+
+      - name: Версия и подпись APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          CODE=$(sed -nE 's/^ *versionCode *= *([0-9]+).*/\1/p' app/build.gradle.kts)
+          NAME=$(sed -nE 's/^ *versionName *= *"([^"]+)".*/\1/p' app/build.gradle.kts)
+          "$BT/aapt2" dump badging "$APK" | grep -m1 "^package:" | tee /tmp/badging
+          grep -q "name='com.khaos.maiachess' versionCode='$CODE' versionName='$NAME'" /tmp/badging
+          # сертификат выпущенной Build 12: с другим ключом новая версия не встанет поверх
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/certs
+            grep -qi feb67f233c11a0461811ff52c1e7fcb0046f29727d17cb67d33e6ecfad390dbd /tmp/certs
+          fi
 
       - uses: actions/upload-artifact@v5
         with:
@@ -168,10 +185,10 @@ jobs:
       - name: Собрать APK для x86_64 (только для эмулятора)
         run: gradle assembleDebug --no-daemon -Pabis=arm64-v8a,x86_64
 
-      - name: Собрать прошлую сборку (Build 11) для проверки обновления поверх
+      - name: Собрать прошлую сборку (Build 12) для проверки обновления поверх
         uses: actions/checkout@v6
         with:
-          ref: 0f32e354a10a43148f0002b1229b104c12ea40d4   # коммит Build 11
+          ref: b33696ce7a16056869b7ee7198916194e61f6bd1   # коммит Build 12
           path: old
 
       - name: Собрать APK прошлой сборки для эмулятора

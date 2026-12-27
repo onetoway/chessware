@@ -10,10 +10,10 @@ android {
         applicationId = "com.khaos.maiachess"
         minSdk = 26
         targetSdk = 36
-        // Build 12: фиксированный код для одинаковой версии тестовой и релизной APK.
-        // Следующий релиз должен вручную увеличить versionCode.
-        versionCode = 13
-        versionName = "2.0.12"
+        // Фиксированные значения: тестовая и релизная APK одинаковы, номер запуска CI не участвует.
+        // Следующий релиз вручную увеличивает оба; тег релиза берётся из versionName (tools/release_tag.sh).
+        versionCode = 14
+        versionName = "2.0.13"
         // только 64-битные телефоны, чтобы не раздувать APK; CI добавляет x86_64 для эмулятора
         ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a").split(",") }
     }
