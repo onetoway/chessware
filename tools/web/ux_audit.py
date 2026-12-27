@@ -18,6 +18,7 @@ os.environ.setdefault('URL', 'http://127.0.0.1:8765/')
 SRC = open(os.path.join(os.path.dirname(__file__), 'e2e.py'), encoding='utf-8').read()
 BRIDGE = SRC.split('BRIDGE = r"""')[1].split('"""')[0]
 URL = os.environ['URL']
+PGN_FILE = SRC.split('PGN_FILE = """')[1].split('"""')[0]
 
 SIZES = [(320, 568), (360, 640), (390, 844), (412, 915), (768, 1024), (844, 390), (1024, 768)]
 MIN_TARGET = 40          # px: минимум для нажимаемого элемента (рекомендация Android 48 dp, берём с запасом на плотность)
@@ -131,6 +132,23 @@ def run(browser, size):
     measure(page, size, 'история')
     page.locator('[data-go=open]').first.click()
     measure(page, size, 'просмотр партии')
+    click('[data-go=delete]')
+    measure(page, size, 'подтверждение удаления')
+    page.locator('#modal [data-a=no]').click()
+    # Build 13: импорт PGN с длинными именами и разбор ошибки
+    click('[data-go=history]')
+    page.evaluate('t => { bridge.file = t; }', PGN_FILE.replace('Смирнов', 'Константинопольский-Задунайский Владислав Всеволодович'))
+    click('[data-go=import]')
+    page.wait_for_selector('#modal [data-a=import]')
+    measure(page, size, 'окно импорта')
+    page.locator('#modal [data-a=import]').click()
+    measure(page, size, 'история: из PGN')
+    page.locator('[data-go=open]').last.click()
+    click('[data-go=last]')
+    measure(page, size, 'просмотр импортированной')
+    side = page.evaluate("document.getElementById('board').getBoundingClientRect().width")
+    if side < 200:
+        findings.append(('ошибка', f'{size[0]}x{size[1]} просмотр импортированной', f'доска всего {side} px'))
     ctx.close()
 
 

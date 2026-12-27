@@ -2,6 +2,8 @@
 // Проверки того, что видно только на настоящем Android: кнопка «Назад», сворачивание, звук, выбор файла,
 // падение процесса WebView, а также замеры времени и памяти. Управляет приложением через adb и CDP.
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { PKG, sleep, adb, shell, pid, forward, connect, evaluate, until, check, skipped, events, notChecked } = require('./cdp');
 const cdp = require('./cdp');
 
@@ -224,6 +226,84 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
       const body = found ? shell('cat', found.split('\n')[0]) : '';
       check('файл PGN записан на устройство и содержит партию', body.includes('1. e4'), body.slice(0, 200));
     }
+    await toHome();
+  });
+
+  // ---------- история и PGN ----------
+  await scenario('PGN: запись ходов и экспорт на настоящем WebView', async () => {
+    const sans = await evaluate("Android.sans('', 'e2e4 e7e5 g1f3')");
+    check('запись ходов для списка', sans === 'e4 e5 Nf3', sans);
+    const pgn = await evaluate("Android.pgnExport('', 'e2e4 e7e5', 'Event\\tКубок депо\\nWhite\\tИванов')");
+    check('экспорт хранит заголовки, включая кириллицу', pgn.includes('[Event "Кубок депо"]') && pgn.includes('[White "Иванов"]') && pgn.includes('1. e4 e5'), pgn);
+  });
+
+  await scenario('Импорт PGN из файла через системный диалог', async () => {
+    const file = 'chessware-e2e.pgn';
+    const text = '[Event "Cup"]\n[White "Иванов"]\n[Black "Петров"]\n[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\n\n'
+      + '[Event "Bad"]\n\n1. e4 e5 2. Ke3 *\n\n[Event "Draw"]\n[Result "1/2-1/2"]\n\n1. d4 d5 1/2-1/2\n';
+    const local = path.join(os.tmpdir(), file);
+    fs.writeFileSync(local, text, 'utf8');
+    adb('push', local, `/sdcard/Download/${file}`);
+    shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file:///sdcard/Download/${file}`);
+
+    const nodes = () => {
+      adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
+      return [...shell('cat', '/sdcard/ui.xml').matchAll(/<node [^>]*>/g)].map(m => m[0]);
+    };
+    const tapNode = async node => {
+      const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
+      shell('input', 'tap', String(Math.round((b[0] + b[2]) / 2)), String(Math.round((b[1] + b[3]) / 2)));
+      await sleep(2000);
+    };
+
+    await toHome();
+    const ownBefore = JSON.stringify(await stored('history'));
+    await click('[data-go=history]');
+    await click('[data-go=import]');
+    await sleep(3500);
+    const doc = shell('dumpsys', 'activity', 'activities').split('\n').filter(l => /ResumedActivity/.test(l)).join(' ');
+    check('открылся системный выбор файла для импорта', /documentsui|DocumentsActivity|PickActivity/i.test(doc) && !ours(), doc);
+
+    // файла может не быть в «Недавних»: тогда открываем боковое меню и «Загрузки»
+    let all = [], found = null;
+    for (let i = 0; i < 8 && !found; i++) {
+      all = nodes();
+      found = all.find(n => n.includes(`text="${file}"`));
+      if (found) break;
+      const downloads = all.find(n => /text="(Downloads|Download|Загрузки)"/.test(n));
+      const roots = all.find(n => /content-desc="(Show roots|Показать корневые каталоги)"/.test(n));
+      if (downloads) await tapNode(downloads);
+      else if (roots) await tapNode(roots);
+      else await sleep(1500);
+    }
+    if (!found) {
+      const labels = all.map(n => (/text="([^"]+)"/.exec(n) || [])[1]).filter(Boolean).slice(0, 20);
+      skipped('импорт PGN из файла', 'файл не найден в системном диалоге; на экране: ' + labels.join(' | '));
+      for (let i = 0; i < 4 && !ours(); i++) await press('KEYCODE_BACK');
+      await reconnect();
+      await toHome();
+      return;
+    }
+    await tapNode(found);
+    for (let i = 0; i < 10 && !ours(); i++) await sleep(1000);
+    check('после выбора файла приложение на экране', ours());
+    await reconnect();
+    await until('окно импорта', "!document.getElementById('modal').hidden && document.getElementById('modal').textContent.includes('Импорт PGN')", 30);
+    const modal = await evaluate("document.getElementById('modal').textContent");
+    check('разобрано на устройстве: две партии годны, одна испорчена', modal.includes('Новых партий: 2') && modal.includes('Не удалось прочитать: 1'), modal);
+    await click('#modal [data-a=import]');
+    const saved = await stored('imported');
+    check('обе партии сохранены, кириллица цела', saved && saved.length === 2 && JSON.stringify(saved).includes('Иванов'), JSON.stringify(saved).slice(0, 300));
+    check('свои партии не изменились', JSON.stringify(await stored('history')) === ownBefore);
+
+    await click('#games [data-id]');
+    check('импортированная партия открывается', (await screenName()) === 'replay');
+    await click('[data-go=last]');
+    check('перемотка до конца', /Полуход (7 из 7|2 из 2)/.test(await evaluate("document.getElementById('status').textContent")));
+    await click('[data-go=delete]');
+    await click('#modal [data-a=yes]');
+    check('удаление с подтверждением убирает одну партию', (await stored('imported')).length === 1);
+    await click('[data-go=tab][data-v=own]');
     await toHome();
   });
 

@@ -1,4 +1,5 @@
 import com.khaos.maiachess.Pgn;
+import com.khaos.maiachess.PgnImport;
 import com.khaos.maiachess.Rules;
 import com.sun.net.httpserver.HttpServer;
 
@@ -30,6 +31,15 @@ public class DevServer {
                     body = utf8(Rules.info(q.get("fen"), q.get("moves")));
                 } else if (path.equals("/checkFen")) {
                     body = utf8(Rules.checkFen(q.get("fen")));
+                } else if (path.equals("/sans")) {
+                    body = utf8(Rules.sans(q.get("fen"), q.get("moves")));
+                } else if (path.equals("/pgnExport")) {
+                    body = utf8(export(q));
+                } else if (path.equals("/import")) {
+                    java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    for (int n; (n = x.getRequestBody().read(chunk)) > 0; ) raw.write(chunk, 0, n);
+                    body = utf8(PgnImport.parse(PgnImport.decode(raw.toByteArray())).json());
                 } else if (path.equals("/pgn")) {
                     body = utf8(pgn(q));
                 } else {
@@ -50,6 +60,14 @@ public class DevServer {
             }
         });
         server.start();
+    }
+
+    private static String export(Map<String, String> q) {
+        try {
+            return Pgn.export(q.get("fen"), q.get("moves"), q.get("tags"));
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
     }
 
     /** То же самое, что MainActivity.Bridge.pgn. */

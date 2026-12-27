@@ -24,6 +24,22 @@ public final class Rules {
         return game;
     }
 
+    /** Все ходы партии в обычной записи через пробел: для списка ходов при просмотре. */
+    public static String sans(String fen, String moves) {
+        Chess.Game game;
+        try {
+            game = replay(fen, moves);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int ply = 0; ply < game.plies(); ply++) {
+            if (ply > 0) out.append(' ');
+            out.append(game.positionAt(ply).san(game.moveAt(ply)));
+        }
+        return out.toString();
+    }
+
     /**
      * board: 64 символа от a1 до h8 (заглавные белые, точка пусто); legal пуст, если партия
      * окончена; check: поле короля под шахом или -1; mate: могут ли белые и чёрные поставить мат.

@@ -43,6 +43,7 @@ public final class ChessTest {
         style();
         boundary();
         modelFiles();
+        pgnImport();
         stateStore();
         thinker();
 
@@ -681,6 +682,81 @@ public final class ChessTest {
                 throw (Exception) failure;
             }
         };
+    }
+
+    private static PgnImport.Result read(String text) {
+        return PgnImport.parse(text);
+    }
+
+    private static void pgnImport() {
+        PgnImport.Result r = read("[Event \"Test\"]\n[White \"Иванов, И.\"]\n[Black \"B \\\"q\\\" \\\\\"]\n[Date \"2024.03.??\"]\n[Result \"1-0\"]\n\n"
+                + "1. e4 {комментарий [не тег] (и не вариант)} e5 $1 2.Nf3 (2. f4 exf4 (2... d5)) Nc6! 3. Bb5?! a6 ; до конца строки\n% служебная строка\n4. O-O 1-0\n");
+        check("импорт: одна партия без ошибок", r.games.size() == 1 && r.errors.isEmpty(), r.errors.toString());
+        PgnImport.Game g = r.games.get(0);
+        check("импорт: ходы без комментариев, вариантов и значков", g.moves.equals("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 e1g1"), g.moves);
+        check("импорт: заголовки с кавычками и кириллицей", g.tag("White").equals("Иванов, И.") && g.tag("Black").equals("B \"q\" \\"), g.tag("Black"));
+        check("импорт: результат, дата, обычный старт", g.result.equals("1-0") && g.tag("Date").equals("2024.03.??") && g.fen.isEmpty(), g.result);
+
+        r = read("1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0");
+        check("импорт: партия без заголовков", r.games.size() == 1 && r.games.get(0).moves.endsWith("h5f7"), r.errors.toString());
+        r = read("\uFEFF[White \"a\"]\r\n[Black \"b\"]\r\n\r\n1. d4 d5 2. Ng1-f3 Ng8f6 3. e2e3 c6 4. Nbd2 *\r\n");
+        check("импорт: BOM, CRLF, длинная и избыточная нотация", r.games.size() == 1 && r.games.get(0).moves.equals("d2d4 d7d5 g1f3 g8f6 e2e3 c7c6 b1d2"), r.errors.toString() + (r.games.isEmpty() ? "" : r.games.get(0).moves));
+
+        r = read("[SetUp \"1\"]\n[FEN \"4k3/P7/8/8/8/8/7p/4K3 w - - 0 1\"]\n\n1. a8=Q+ Kd7 2. Qa1 h1N *");
+        check("импорт: своя позиция и превращения", r.games.size() == 1 && r.games.get(0).moves.equals("a7a8q e8d7 a8a1 h2h1n") && r.games.get(0).fen.startsWith("4k3/P7/"), r.errors.toString());
+
+        String three = "[White \"1\"]\n\n1. e4 1-0\n\n[White \"2\"]\n\n1. e4 e5 2. Ke3 Nc6 1-0\n\n[White \"3\"]\n\n1. d4 0-1\n";
+        r = read(three);
+        check("импорт: испорченная партия в середине не мешает соседним", r.games.size() == 2 && r.games.get(1).tag("White").equals("3") && r.errors.size() == 1
+                && r.errors.get(0).startsWith("партия 2:") && r.errors.get(0).contains("Ke3"), r.errors.toString());
+        r = read("[White \"1\"]\n\n1. e4 e5\n[White \"2\"]\n\n1. d4 *");
+        check("импорт: партии без результата разделяются по заголовкам", r.games.size() == 2 && r.games.get(0).result.equals("*"), r.errors.toString());
+        r = read("[White \"1\"]\n\n1. e4 {не закрыт\n\n[White \"2\"]\n\n1. d4 *");
+        check("импорт: незакрытый комментарий не съедает следующую партию", r.games.size() == 1 && r.games.get(0).tag("White").equals("2") && r.errors.size() == 1, r.errors.toString());
+        r = read("[White \"1\"]\n\n1. e4 (1. d4 d5\n\n[White \"2\"]\n\n1. d4 *");
+        check("импорт: незакрытый вариант не съедает следующую партию", r.games.size() == 2 && r.games.get(1).moves.equals("d2d4"), r.errors.toString());
+        r = read("[Variant \"Chess960\"]\n\n1. e4 *");
+        check("импорт: чужой вариант шахмат отклоняется", r.games.isEmpty() && r.errors.get(0).contains("вариант"), r.errors.toString());
+        r = read("[SetUp \"1\"]\n[FEN \"мусор\"]\n\n1. e4 *");
+        check("импорт: испорченная позиция отклоняется", r.games.isEmpty() && r.errors.size() == 1, r.errors.toString());
+        r = read("[White \"x\"]\n[Result \"1-0\"]\n\n1-0");
+        check("импорт: партия без ходов не берётся", r.games.isEmpty() && r.errors.get(0).contains("нет ходов"), r.errors.toString());
+        for (String junk : new String[]{"", "   \n", "[", "[Event \"", "{", ")))(((", "PK\u0003\u0004\u0000\u0000\u00ff\u00fe", "[[[[]]]] 1. 2. 3."}) {
+            r = read(junk);
+            check("импорт: мусор не роняет и партий не даёт (" + junk.length() + " симв.)", r.games.isEmpty(), r.errors.toString());
+        }
+        StringBuilder endless = new StringBuilder();
+        for (int i = 0; i < 500; i++) endless.append("Nf3 Nf6 Ng1 Ng8 ");
+        r = read(endless.toString());
+        check("импорт: неправдоподобно длинная партия отклоняется", r.games.isEmpty() && r.errors.get(0).contains("длинная"), r.errors.toString());
+
+        byte[] cp1251 = "[White \"Петров\"]\n\n1. e4 *".getBytes(java.nio.charset.Charset.forName("windows-1251"));
+        check("импорт: старая русская кодировка", read(PgnImport.decode(cp1251)).games.get(0).tag("White").equals("Петров"));
+        byte[] utf = "[White \"Петров\"]\n\n1. e4 *".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        check("импорт: UTF-8", read(PgnImport.decode(utf)).games.get(0).tag("White").equals("Петров"));
+        check("импорт: UTF-16 с BOM", read(PgnImport.decode("\uFEFF1. e4 *".getBytes(java.nio.charset.StandardCharsets.UTF_16LE))).games.size() == 1);
+
+        String json = read("[White \"a\\\"b\u0001\"]\n\n1. e4 *\n\n1. Ke2 *").json();
+        check("импорт: JSON для страницы экранирован", json.startsWith("{\"games\":[{") && json.contains("\"a\\\"b ") && json.contains("\"moves\":\"e2e4\"")
+                && json.contains("\"errors\":[\"партия 2:"), json);
+
+        // то, что приложение само выгрузило, читается обратно без потерь
+        String own = Pgn.build("", "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 d7c6 e1g1", "2026.12.24", "7", "Player", "Maia 3 (1500)", "1-0", "BlackElo", "1500");
+        r = read(own);
+        check("импорт: свой экспорт читается обратно", r.games.size() == 1 && r.games.get(0).moves.equals("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 d7c6 e1g1")
+                && r.games.get(0).tag("BlackElo").equals("1500"), r.errors.toString());
+        String again = Pgn.export("", r.games.get(0).moves, r.games.get(0).tagLines());
+        check("импорт: экспорт импортированной партии сохраняет заголовки", again.contains("[Black \"Maia 3 (1500)\"]") && again.contains("[Round \"7\"]")
+                && again.contains("5. O-O 1-0") && read(again).games.get(0).moves.equals(r.games.get(0).moves), again);
+        String fromFen = Pgn.export("4k3/P7/8/8/8/8/7p/4K3 w - - 0 1", "a7a8q", "White\tx\nResult\t*");
+        check("экспорт: своя позиция получает SetUp и FEN", fromFen.contains("[SetUp \"1\"]") && fromFen.contains("[FEN \"4k3/P7/") && fromFen.contains("1. a8=Q+ *"), fromFen);
+        try {
+            check("импорт: файл в пределах размера читается целиком", PgnImport.readLimited(new java.io.ByteArrayInputStream(new byte[PgnImport.MAX_BYTES])).length == PgnImport.MAX_BYTES);
+            check("импорт: файл больше предела не читается в память дальше", PgnImport.readLimited(new java.io.ByteArrayInputStream(new byte[PgnImport.MAX_BYTES + 1])) == null);
+        } catch (java.io.IOException e) {
+            check("импорт: чтение потока", false, e.toString());
+        }
+        check("SAN всей партии одной строкой", Rules.sans("", "e2e4 e7e5 g1f3").equals("e4 e5 Nf3"), Rules.sans("", "e2e4 e7e5 g1f3"));
     }
 
     private static void thinker() {

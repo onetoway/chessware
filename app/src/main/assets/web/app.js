@@ -37,6 +37,7 @@
     const vars = Look.boardVars(prefs.board);
     for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
   }
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const info = (fen, moves) => JSON.parse(window.Android.info(fen || '', moves.join(' ')));
   const square = name => (name.charCodeAt(0) - 97) + 8 * (name.charCodeAt(1) - 49);
   const startWhite = g => !g.fen || g.fen.split(' ')[1] === 'w';
@@ -59,6 +60,8 @@
   const prefs = store.prefs();
   let history = store.history();
   let game = store.game();
+  let imported = store.imported();
+  const listing = { tab: 'own', filter: 'all', query: '' };   // что показано в истории
   let view = 'home';
   let state = null;          // позиция текущей партии от Java
   let selected = -1;
@@ -103,6 +106,7 @@
   const savePrefs = () => persist('prefs', prefs);
   function save() { lastSave = performance.now(); if (game) persist('game', game); }
   function saveHistory() { persist('history', history); }
+  function saveImported() { persist('imported', imported); }
 
   // ---------- общие куски ----------
 
@@ -193,7 +197,6 @@
 
   function licensesSheet() {
     withLicenseTexts(() => {
-      const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
       const entry = (name, author, license, source, text) => `<details class="lic"><summary><b>${esc(name)}</b><span>${esc(license)}</span></summary>
         <p>Автор: ${esc(author)}</p><p>Источник: ${esc(source)}</p>
         ${text ? `<pre>${esc(text)}</pre>` : ''}</details>`;
@@ -519,20 +522,27 @@
       { rematch, again: () => show('setup'), home: () => show('home'), board: () => {}, pgn: () => pgnModal(recordOf(game)) });
   }
 
-  function pgnOf(r) {
+  /** Кто, когда и с каким результатом: общее для PGN и для поиска повторов при импорте. */
+  function headersOf(r) {
     const duo = local(r), maia = `Maia 3 (${r.elo})`, date = new Date(r.id), two = n => String(n).padStart(2, '0');
     const day = `${date.getFullYear()}.${two(date.getMonth() + 1)}.${two(date.getDate())}`;
     const result = !r.result ? '*' : r.result === 'draw' ? '1/2-1/2' : (r.result === 'win') === r.humanWhite ? '1-0' : '0-1';
+    return { day, result, white: duo ? 'Player 1' : r.humanWhite ? 'Player' : maia, black: duo ? 'Player 2' : r.humanWhite ? maia : 'Player' };
+  }
+
+  function pgnOf(r) {
+    const duo = local(r), { day, result, white, black } = headersOf(r);
     const termination = !r.result ? 'unterminated' : r.reason === 'time' || r.reason === 'time_material' ? 'time forfeit' : 'normal';
     const text = window.Android.pgn(r.fen || '', r.moves.join(' '), day, String(r.number || '-'),
-      duo ? 'Player 1' : r.humanWhite ? 'Player' : maia, duo ? 'Player 2' : r.humanWhite ? maia : 'Player', result,
+      white, black, result,
       duo || r.humanWhite ? '' : String(r.elo), duo || !r.humanWhite ? '' : String(r.elo),
       r.base ? `${r.base}+${r.inc}` : '-', termination, duo ? '' : styleName(r.style));
     return { text, name: `chessware-${day.replace(/\./g, '-')}-${r.number || 0}.pgn` };
   }
 
-  function pgnModal(r) {
-    const { text, name } = pgnOf(r);
+  function pgnModal(r) { showPgn(pgnOf(r)); }
+
+  function showPgn({ text, name }) {
     if (!text) { toast('Не удалось собрать PGN: запись повреждена'); return; }
     openModal(`<h2>PGN</h2><textarea id="pgn" rows="10" readonly spellcheck="false"></textarea>
       <button class="primary" data-k="file">Сохранить файл</button>
@@ -877,39 +887,134 @@
 
   // ---------- история ----------
 
-  function renderHistory() {
+  const PGN_MARK = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½', '*': '*' };
+  const known = value => value && !/^[?.]+$/.test(value) ? value : '';
+  const playerOf = (r, color) => known(Store.tagOf(r, color)) || (color === 'White' ? 'Белые' : 'Чёрные');
+  /** 2024.03.05 → 05.03.2024; известен только год → год. */
+  function pgnDate(value) {
+    const full = /^(\d{4})\.(\d\d)\.(\d\d)$/.exec(value);
+    if (full) return `${full[3]}.${full[2]}.${full[1]}`;
+    return (/^\d{4}/.exec(value) || [''])[0];
+  }
+  const pliesToMoves = r => fullMoves({ fen: r.fen, moves: r.moves });
+
+  /** Строка списка: значок результата, заголовок, подробности. */
+  function ownEntry(r) {
     const marks = { win: '1', loss: '0', draw: '½' };
-    const line = r => [local(r) ? null : r.humanWhite ? 'Белыми' : 'Чёрными', r.result ? capital(reasonOf(r)) : null,
-      !local(r) && r.style !== 'balanced' ? styleName(r.style) : null,
-      `ходов: ${fullMoves(r)}`, r.fen ? 'из FEN' : null, new Date(r.id).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ');
-    const mark = r => local(r) ? { win: '1–0', loss: '0–1', draw: '½' }[r.result] || '*' : marks[r.result] || '*';
-    const title = r => local(r) ? `Вдвоём · ${titleOf(r)}` : `${resultTitle(r.result)} · ${r.elo} Elo`;
+    return {
+      mark: local(r) ? { win: '1–0', loss: '0–1', draw: '½' }[r.result] || '*' : marks[r.result] || '*',
+      cls: local(r) ? 'duo' : r.result || 'open',
+      title: local(r) ? `Вдвоём · ${titleOf(r)}` : `${resultTitle(r.result)} · ${r.elo} Elo`,
+      line: [local(r) ? null : r.humanWhite ? 'Белыми' : 'Чёрными', r.result ? capital(reasonOf(r)) : null,
+        !local(r) && r.style !== 'balanced' ? styleName(r.style) : null,
+        `ходов: ${fullMoves(r)}`, r.fen ? 'из FEN' : null, new Date(r.id).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')
+    };
+  }
+
+  function importedEntry(r) {
+    return {
+      mark: PGN_MARK[r.result],
+      cls: 'duo',
+      title: `${playerOf(r, 'White')} — ${playerOf(r, 'Black')}`,
+      line: [known(Store.tagOf(r, 'Event')), pgnDate(Store.tagOf(r, 'Date')), `ходов: ${pliesToMoves(r)}`, r.fen ? 'из FEN' : null].filter(Boolean).join(' · ')
+    };
+  }
+
+  const FILTERS = {
+    own: [['all', 'Все', () => true], ['win', 'Победы', r => !local(r) && r.result === 'win'], ['loss', 'Поражения', r => !local(r) && r.result === 'loss'],
+      ['draw', 'Ничьи', r => r.result === 'draw'], ['duo', 'Вдвоём', r => local(r)]],
+    imported: [['all', 'Все', () => true], ['1-0', 'Белые', r => r.result === '1-0'], ['0-1', 'Чёрные', r => r.result === '0-1'],
+      ['1/2-1/2', 'Ничьи', r => r.result === '1/2-1/2']]
+  };
+
+  function renderHistory() {
+    const own = listing.tab === 'own';
+    const tab = (id, label, count) => `<button data-go="tab" data-v="${id}" class="${listing.tab === id ? 'on' : ''}">${label} · ${count}</button>`;
     screen.innerHTML = `<div class="page">
       <div class="top"><button class="back" data-go="home">${icon('back')}Назад</button><span class="brand">CHESSWARE</span><span style="width:24px"></span></div>
       <h1>Последние партии.</h1>
-      ${history.length ? `<div class="games">${history.map((r, i) => `<button class="tile" data-go="open" data-i="${i}"><span class="res ${local(r) ? 'duo' : r.result || 'open'}">${mark(r)}</span><span><b>${title(r)}</b><span>${line(r)}</span></span></button>`).join('')}</div>`
-        : '<p class="sub">Пока пусто. Доиграй хотя бы одну партию.</p>'}
+      <div class="seg">${tab('own', 'Мои', history.length)}${tab('imported', 'Из PGN', imported.length)}</div>
+      <input type="search" id="histSearch" placeholder="${own ? 'Поиск: рейтинг, дата, итог' : 'Поиск: игрок, турнир, дата'}" aria-label="Поиск" autocomplete="off">
+      <div class="chips">${FILTERS[listing.tab].map(([id, label]) => `<button class="chip ${listing.filter === id ? 'on' : ''}" data-go="filter" data-v="${id}">${label}</button>`).join('')}</div>
+      <div class="games" id="games"></div>
+      <button class="flat" data-go="import">Импортировать PGN</button>
     </div>`;
-    bind({ home: () => show('home'), open: b => {
-      const entry = history[Number(b.dataset.i)];
-      const full = info(entry.fen, entry.moves);
-      if (full.error) { toast('Запись повреждена'); return; }
-      replay = { record: entry, ply: full.plies, total: full.plies, flipped: !entry.humanWhite };
-      show('replay');
-    } });
+    const search = document.getElementById('histSearch');
+    search.value = listing.query;
+    // перерисовывается только список: поле поиска не теряет фокус
+    search.oninput = () => { listing.query = search.value; paintGames(); };
+    bind({ home: () => show('home'),
+      tab: b => { if (listing.tab !== b.dataset.v) Object.assign(listing, { tab: b.dataset.v, filter: 'all', query: '' }); renderHistory(); },
+      filter: b => { listing.filter = b.dataset.v; renderHistory(); },
+      import: () => { if (window.Android.openPgn) window.Android.openPgn(); } });
+    paintGames();
+  }
+
+  function paintGames() {
+    const own = listing.tab === 'own', list = own ? history : imported;
+    const match = (FILTERS[listing.tab].find(f => f[0] === listing.filter) || FILTERS[listing.tab][0])[2];
+    const query = listing.query.trim().toLowerCase();
+    const rows = list.filter(match).map(r => ({ r, e: own ? ownEntry(r) : importedEntry(r) }))
+      .filter(({ r, e }) => !query || [e.title, e.line, ...(own ? [] : r.tags.map(t => t[1]))].join(' ').toLowerCase().includes(query));
+    const games = document.getElementById('games');
+    games.innerHTML = rows.length ? rows.map(({ r, e }) => `<button class="tile" data-go="open" data-id="${r.id}"><span class="res ${e.cls}">${e.mark}</span><span><b>${esc(e.title)}</b><span>${esc(e.line)}</span></span></button>`).join('')
+      : `<p class="sub">${list.length ? 'Ничего не нашлось.' : own ? 'Пока пусто. Доиграй хотя бы одну партию.' : 'Пока пусто. Загрузи партии из файла .pgn.'}</p>`;
+    games.querySelectorAll('[data-id]').forEach(b => b.onclick = () => openReplay(list.find(r => String(r.id) === b.dataset.id), own));
+  }
+
+  function openReplay(entry, own) {
+    const full = info(entry.fen, entry.moves);
+    if (full.error) { toast('Запись повреждена'); return; }
+    // свою партию показываем с конца, чужую начинаем смотреть сначала
+    replay = { record: entry, own, ply: own ? full.plies : 0, total: full.plies, flipped: own ? !entry.humanWhite : false };
+    show('replay');
+  }
+
+  function confirmDelete() {
+    const { record: r, own } = replay;
+    openModal(`<h2>Удалить партию?</h2><p>Вернуть её не получится.</p><button class="primary" data-a="yes">Удалить</button><button class="flat" data-a="no">Отмена</button>`, {
+      yes: () => {
+        if (own) { history = history.filter(x => x.id !== r.id); saveHistory(); }
+        else { imported = imported.filter(x => x.id !== r.id); saveImported(); }
+        show('history');
+        toast('Партия удалена');
+      },
+      no: () => {}
+    });
+  }
+
+  function replayPgn() {
+    const { record: r, own, total } = replay, moves = r.moves.slice(0, total);
+    if (own) { pgnModal({ ...r, moves }); return; }
+    const day = (pgnDate(Store.tagOf(r, 'Date')) || 'game').replace(/\./g, '-');
+    showPgn({ text: window.Android.pgnExport(r.fen || '', moves.join(' '), r.tags.map(t => `${t[0]}\t${t[1]}`).join('\n')), name: `chessware-import-${day}.pgn` });
+  }
+
+  /** Номера ходов и записи: партия из своей позиции может начинаться с хода чёрных. */
+  function moveList(r, total) {
+    const sans = (window.Android.sans ? window.Android.sans(r.fen || '', r.moves.slice(0, total).join(' ')) : r.moves.join(' ')).split(' ').filter(Boolean);
+    const first = Number((r.fen || '').split(' ')[5]) || 1, shift = startWhite(r) ? 0 : 1;
+    return sans.map((san, i) => {
+      const k = i + shift;
+      const number = k % 2 === 0 || i === 0 ? `<i>${first + Math.floor(k / 2)}${k % 2 === 0 ? '.' : '…'}</i>` : '';
+      return `${number}<button data-ply="${i + 1}">${esc(san)}</button>`;
+    }).join('');
   }
 
   function renderReplay() {
-    const r = replay.record, total = replay.total;
+    const { record: r, own, total } = replay;
     const broken = total < r.moves.length ? ' · запись повреждена, показано начало' : '';
-    screen.innerHTML = `<div class="game">
-      <div class="bar"><button class="back" data-go="history" aria-label="Назад">${icon('back')}</button><span class="brand">${local(r) ? `Вдвоём · ${titleOf(r)}` : `${resultTitle(r.result)} · ${r.elo} Elo`} · ${r.time}</span>
-        <span class="tools"><button class="pgn" data-go="pgn">PGN</button><button data-go="flip" aria-label="Перевернуть">${icon('flip')}</button></span></div>
-      <div class="middle"><div class="board" id="board"></div><div class="status" id="status" style="padding-top:14px"></div></div>
+    const title = !own ? `${playerOf(r, 'White')} — ${playerOf(r, 'Black')} · ${PGN_MARK[r.result]}`
+      : `${local(r) ? `Вдвоём · ${titleOf(r)}` : `${resultTitle(r.result)} · ${r.elo} Elo`} · ${r.time}`;
+    screen.innerHTML = `<div class="game replay">
+      <div class="bar"><button class="back" data-go="history" aria-label="Назад">${icon('back')}</button><span class="brand">${esc(title)}</span>
+        <span class="tools"><button class="pgn" data-go="pgn">PGN</button><button data-go="delete" aria-label="Удалить партию">${icon('trash')}</button><button data-go="flip" aria-label="Перевернуть">${icon('flip')}</button></span></div>
+      <div class="middle"><div class="board" id="board"></div><div class="status" id="status"></div><div class="moves" id="moves">${moveList(r, total)}</div></div>
       <div class="nav">
         <button data-go="first">${icon('first')}В начало</button><button data-go="prev">${icon('prev')}Назад</button>
         <button data-go="next">${icon('next')}Вперёд</button><button data-go="last">${icon('last')}В конец</button>
       </div></div>`;
+    const list = document.getElementById('moves');
     const step = (ply, animate) => {
       replay.ply = Math.max(0, Math.min(total, ply));
       const moves = r.moves.slice(0, replay.ply);
@@ -917,16 +1022,48 @@
       drawBoard(document.getElementById('board'), at.board, replay.flipped, moves[moves.length - 1], animate,
         { selected: -1, targets: [], check: at.check });
       document.getElementById('status').textContent = `Полуход ${replay.ply} из ${total}${broken}`;
+      list.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.ply) === replay.ply));
+      const current = list.querySelector('button.on');
+      list.scrollTop = current ? current.offsetTop - list.clientHeight / 2 + current.offsetHeight / 2 : 0;
       if (!animate) return;
       const count = board => board.replace(/\./g, '').length;
       const capture = count(at.board) < count(info(r.fen, moves.slice(0, -1)).board);
       sound(at.status === 'checkmate' ? 'Checkmate' : at.check >= 0 ? 'Check' : capture ? 'Capture' : 'Move');
     };
-    bind({ history: () => show('history'), pgn: () => pgnModal({ ...r, moves: r.moves.slice(0, total) }),
+    list.onclick = e => { const b = e.target.closest('[data-ply]'); if (b) step(Number(b.dataset.ply)); };
+    bind({ history: () => show('history'), pgn: replayPgn, delete: confirmDelete,
       flip: () => { replay.flipped = !replay.flipped; step(replay.ply); },
       first: () => step(0), prev: () => step(replay.ply - 1), next: () => { if (replay.ply < total) step(replay.ply + 1, true); },
       last: () => step(total) });
     step(replay.ply);
+  }
+
+  // ---------- импорт PGN ----------
+
+  /** Java разобрала файл. Сначала показываем, что изменится; без согласия ничего не пишется. */
+  function receiveImport() {
+    const text = window.Android.takeImport ? window.Android.takeImport() : '';
+    if (!text) return;
+    let data;
+    try { data = JSON.parse(text); } catch (e) { data = { error: 'Не удалось прочитать файл' }; }
+    if (data.error || !Array.isArray(data.games)) { toast(data.error || 'Не удалось прочитать файл'); return; }
+    const own = history.map(r => { const h = headersOf(r); return Store.gameKey(r.fen, r.moves, h.white, h.black, h.day, h.result); });
+    const plan = Store.planImport(data.games, imported, own, Date.now());
+    if (!data.games.length && !data.failed) { toast('В файле нет партий'); return; }
+    const lines = [`<p>Новых партий: <b>${plan.add.length}</b></p>`,
+      plan.duplicates ? `<p>Уже есть: ${plan.duplicates}</p>` : '',
+      plan.left ? `<p>Не поместятся (лимит ${Store.MAX_IMPORTED}): ${plan.left}</p>` : '',
+      plan.drop ? `<p class="err">Будут удалены самые старые импортированные: ${plan.drop}</p>` : '',
+      data.failed ? `<p>Не удалось прочитать: ${Number(data.failed)}</p><ul class="fine">${(data.errors || []).slice(0, 4).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''];
+    openModal(`<h2>Импорт PGN</h2>${lines.join('')}${plan.add.length ? '<button class="primary" data-a="import">Добавить</button>' : ''}<button class="flat" data-a="cancel">${plan.add.length ? 'Отмена' : 'Закрыть'}</button>`, {
+      import: () => {
+        imported = Store.addImported(imported, plan.add);
+        saveImported();
+        Object.assign(listing, { tab: 'imported', filter: 'all', query: '' });
+        show('history');
+      },
+      cancel: () => {}
+    });
   }
 
   // ---------- связь с Java ----------
@@ -942,6 +1079,7 @@
       play(uci);
     },
     onBotError(id, message) { botFailed(id, message); },
+    onPgnImported: receiveImport,
     onSaved(ok) { toast(ok ? 'Файл сохранён' : 'Не удалось сохранить файл'); },
     pause() {
       tick();
@@ -985,6 +1123,7 @@
   }
 
   applyBoard();
-restore();
+  restore();
   show('home');
+  receiveImport();   // файл могли дочитать, пока страница пересоздавалась
 })();

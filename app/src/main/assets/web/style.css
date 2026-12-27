@@ -134,6 +134,25 @@ textarea[readonly]{word-break:normal;white-space:pre-wrap}
 /* предупреждение не накрывает кнопки: экран уступает ему полосу сверху */
 body.unsaved #screen{height:calc(100% - 40px);margin-top:40px}
 body.unsaved .game .board{width:min(100%,calc(100vh - 323px))}
+/* Build 13: поиск в истории и список ходов при просмотре */
+input[type=search]{width:100%;min-height:44px;background:var(--card);color:var(--text);border:1.5px solid var(--line);border-radius:12px;padding:0 12px;font:inherit;font-size:15px;flex:none}
+.games{flex:1}
+.tile>span:last-child{min-width:0;overflow-wrap:anywhere}
+.replay .brand{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.replay .board{width:min(100%,calc(100vh - 366px))}
+.replay .status{min-height:24px}
+.moves{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:2px 4px;height:92px;overflow-y:auto;padding:4px 12px;flex:none}
+.moves i{font-style:normal;color:var(--mute);font-size:13px;align-self:center;margin-left:6px}
+.moves button{min-width:44px;min-height:40px;padding:0 8px;border-radius:8px;font-weight:700;font-size:14px}
+.moves button.on{background:var(--card-on)}
+body.unsaved .replay .board{width:min(100%,calc(100vh - 406px))}
+/* низкий альбомный экран: доска слева, номер полухода и список ходов справа */
+@media (orientation:landscape) and (max-height:600px){
+  .replay .middle{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);align-content:center}
+  .replay .board,body.unsaved .replay .board{grid-row:1/3;width:calc(100vh - 130px);margin:0 0 0 12px}
+  body.unsaved .replay .board{width:calc(100vh - 170px)}
+  .replay .moves{height:auto;min-height:0}
+}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .small{font-size:14px;margin-top:0}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;gap:4px;flex:none}
@@ -181,6 +200,7 @@ input[type=range]{height:44px}
 #modal .box.wide h2{text-align:center}
 .box h3{font-size:15px;color:var(--mute);font-weight:700;margin-top:4px}
 .box .fine{font-size:13px}
+.box ul.fine{list-style:none;margin:0;padding:0}
 .picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .pick{background:var(--card-on);border-radius:14px;padding:8px;display:grid;gap:6px;align-content:start;text-align:center;border:2px solid transparent}
 .pick.on{border-color:var(--accent);background:#4a4a4a}

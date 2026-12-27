@@ -338,3 +338,53 @@ test('durable: копии .bak тоже сохраняются', () => {
   store.backup('game');
   assert.equal(android.files.get('game.bak').value, '{"x":1}');
 });
+
+// ---------- Build 13: импортированные партии ----------
+
+const parsed = (white, moves = 'e2e4 e7e5', extra = {}) => ({ tags: [['White', white], ['Black', 'B'], ['Date', '2024.01.02']], fen: '', moves, result: '1-0', ...extra });
+
+test('импорт: новые партии добавляются, повторы нет (ни из файла, ни уже импортированные, ни свои)', () => {
+  const first = Store.planImport([parsed('a'), parsed('a'), parsed('b')], [], [], 1000);
+  assert.equal(first.add.length, 2);
+  assert.equal(first.duplicates, 1);
+  assert.deepEqual(first.add[0], { id: 1000, moves: ['e2e4', 'e7e5'], fen: '', result: '1-0', tags: [['White', 'a'], ['Black', 'B'], ['Date', '2024.01.02']] });
+  assert.notEqual(first.add[0].id, first.add[1].id);
+  const own = [Store.gameKey('', ['e2e4', 'e7e5'], 'c', 'B', '2024.01.02', '1-0')];
+  const second = Store.planImport([parsed('a'), parsed('c'), parsed('d')], first.add, own, 2000);
+  assert.equal(second.duplicates, 2);
+  assert.deepEqual(second.add.map(r => r.tags[0][1]), ['d']);
+});
+
+test('импорт: не больше 100, лишние не берутся, а вытесняются только самые старые импортированные и об этом известно заранее', () => {
+  const many = Array.from({ length: 130 }, (_, i) => parsed('w' + i));
+  const plan = Store.planImport(many, [], [], 1);
+  assert.equal(plan.add.length, 100);
+  assert.equal(plan.left, 30);
+  assert.equal(plan.drop, 0);
+  const more = Store.planImport([parsed('x'), parsed('y')], plan.add, [], 5000);
+  assert.equal(more.drop, 2);
+  assert.equal(more.add.length, 2);
+  const list = Store.addImported(plan.add, more.add);
+  assert.equal(list.length, 100);
+  assert.equal(list[0].tags[0][1], 'x');
+  assert.equal(list[99].tags[0][1], 'w97');
+});
+
+test('импорт: лимит своих партий не меняется и свои партии импортом не задеты', () => {
+  const data = { history: JSON.stringify([record7(1)]) };
+  const store = Store.open(fakeStorage(data));
+  store.save('imported', Store.planImport([parsed('a')], [], [], 1).add);
+  assert.equal(store.history().length, 1);
+  assert.equal(store.imported().length, 1);
+  assert.equal(Store.MAX_HISTORY, 100);
+  assert.ok(Store.MIRRORED.includes('imported') && Store.MIRRORED.includes('imported.bak'));
+});
+
+test('импорт: испорченные записи не роняют приложение и копируются в .bak', () => {
+  const good = Store.planImport([parsed('a')], [], [], 1).add[0];
+  const data = { imported: JSON.stringify([good, { id: 2, moves: ['zz'] }, null, { ...good, id: 3, result: 'win' }, { ...good, id: 4, tags: 'x' }]) };
+  const store = Store.open(fakeStorage(data));
+  assert.equal(store.imported().length, 1);
+  assert.ok(data['imported.bak'].includes('zz'));
+  assert.deepEqual(Store.open(fakeStorage({ imported: '{' })).imported(), []);
+});

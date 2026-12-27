@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
@@ -33,6 +34,7 @@ public final class MainActivity extends Activity {
     /** 1 = играет как люди этого рейтинга, 0 = всегда самый вероятный ход. */
     private static final int SAVE_PGN = 1;
     private static final String PENDING_PGN = "pendingPgn";
+    private static final int OPEN_PGN = 2;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Maia maia;   // трогаем только из worker
@@ -41,6 +43,7 @@ public final class MainActivity extends Activity {
     private String pendingPgn;   // текст, ждущий выбора файла
     private StateStore state;   // копия сохранений страницы в файлах: переживает убийство процесса
     private final Thinker thinker = new Thinker();   // ответы Maia прежней страницы отбрасываются
+    private String importResult = "";   // разобранный файл, ждущий, пока страница его заберёт
     private FrameLayout root;
     private boolean resumed;
     private Object backCallback;   // OnBackInvokedCallback, только Android 13+
@@ -181,6 +184,12 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == OPEN_PGN) {
+            Uri chosen = result == RESULT_OK && data != null ? data.getData() : null;
+            // не на потоке Maia: он может быть занят, и не на главном: файл может лежать в облаке
+            if (chosen != null) new Thread(() -> deliverImport(readImport(chosen))).start();
+            return;
+        }
         if (request != SAVE_PGN) return;
         String text = pendingPgn;
         pendingPgn = null;
@@ -196,6 +205,25 @@ public final class MainActivity extends Activity {
             // сообщим в интерфейсе, что не вышло
         }
         script("window.App && App.onSaved(" + ok + ")");
+    }
+
+    private String readImport(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in != null) {
+                byte[] bytes = PgnImport.readLimited(in);
+                return bytes == null ? "{\"error\":\"Файл больше 2 МБ\"}" : PgnImport.parse(PgnImport.decode(bytes)).json();
+            }
+        } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+            // сообщим в интерфейсе
+        }
+        return "{\"error\":\"Не удалось прочитать файл\"}";
+    }
+
+    private void deliverImport(String json) {
+        synchronized (this) {
+            importResult = json;
+        }
+        script("window.App && App.onPgnImported()");
     }
 
     @Override
@@ -325,6 +353,44 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void cancelThink() {
             thinker.cancel();
+        }
+
+        @JavascriptInterface
+        public String sans(String fen, String moves) {
+            return Rules.sans(fen, moves);
+        }
+
+        /** PGN импортированной партии с её заголовками; пустая строка, если запись испорчена. */
+        @JavascriptInterface
+        public String pgnExport(String fen, String moves, String tags) {
+            try {
+                return Pgn.export(fen, moves, tags);
+            } catch (IllegalArgumentException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void openPgn() {
+            runOnUiThread(() -> {
+                // тип не уточняется: разные файловые программы называют .pgn по-разному
+                Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                try {
+                    startActivityForResult(open, OPEN_PGN);
+                } catch (RuntimeException e) {
+                    deliverImport("{\"error\":\"Не удалось открыть выбор файла\"}");
+                }
+            });
+        }
+
+        /** Результат чтения файла; отдаётся один раз. */
+        @JavascriptInterface
+        public String takeImport() {
+            synchronized (MainActivity.this) {
+                String result = importResult;
+                importResult = "";
+                return result;
+            }
         }
 
         @JavascriptInterface

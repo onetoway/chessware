@@ -35,8 +35,40 @@ public final class Pgn {
             tag(pgn, "FEN", game.positionAt(0).toFen());
         }
         tag(pgn, "PlyCount", String.valueOf(game.plies()));
-        pgn.append('\n');
+        return movetext(pgn, game, result);
+    }
 
+    /**
+     * Партия из чужого файла: заголовки остаются как были.
+     *
+     * @param tags строки «имя, табуляция, значение»
+     */
+    public static String export(String fen, String moves, String tags) {
+        Chess.Game game = Rules.replay(fen, moves);
+        if (game.plies() != Rules.count(moves)) {
+            throw new IllegalArgumentException("В партии есть невозможный ход");
+        }
+        StringBuilder pgn = new StringBuilder();
+        String result = "*";
+        boolean position = false;
+        for (String line : tags.split("\n")) {
+            int tab = line.indexOf('\t');
+            if (tab <= 0 || !line.substring(0, tab).matches("[A-Za-z0-9_]{1,40}")) continue;
+            String name = line.substring(0, tab), value = line.substring(tab + 1);
+            if (name.equals("PlyCount")) continue;
+            if (name.equals("Result") && (value.equals("1-0") || value.equals("0-1") || value.equals("1/2-1/2"))) result = value;
+            position |= name.equals("FEN");
+            tag(pgn, name, value);
+        }
+        if (!fen.isEmpty() && !position) {
+            tag(pgn, "SetUp", "1");
+            tag(pgn, "FEN", game.positionAt(0).toFen());
+        }
+        return movetext(pgn, game, result);
+    }
+
+    private static String movetext(StringBuilder pgn, Chess.Game game, String result) {
+        pgn.append('\n');
         StringBuilder line = new StringBuilder();
         for (int ply = 0; ply < game.plies(); ply++) {
             Chess.Position p = game.positionAt(ply);

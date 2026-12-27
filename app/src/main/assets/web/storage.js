@@ -11,6 +11,8 @@
   const REASONS = ['checkmate', 'resign', 'time', 'time_material', 'stalemate', 'repetition', 'fifty_moves', 'material', 'abandoned'];
   const STYLES = ['balanced', 'aggressive', 'solid', 'experimental'];
   const MAX_HISTORY = 100;
+  const MAX_IMPORTED = 100;   // свой лимит: импорт не вытесняет сыгранные партии
+  const PGN_RESULTS = ['1-0', '0-1', '1/2-1/2', '*'];
 
   const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const num = (v, fallback) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
@@ -63,6 +65,43 @@
     return record;
   }
 
+  /** Партия из PGN: ходы, начальная позиция и заголовки файла как есть. */
+  function sanitizeImported(raw) {
+    if (!isObject(raw) || num(raw.id, null) === null || !validMoves(raw.moves) || !raw.moves.length) return null;
+    if (!PGN_RESULTS.includes(raw.result) || (raw.fen && !fenOf(raw.fen))) return null;
+    if (!Array.isArray(raw.tags) || !raw.tags.every(t => Array.isArray(t) && t.length === 2 && typeof t[0] === 'string' && typeof t[1] === 'string')) return null;
+    return { id: raw.id, moves: raw.moves.slice(), fen: fenOf(raw.fen), result: raw.result, tags: raw.tags.map(t => [t[0], t[1]]) };
+  }
+
+  const tagOf = (record, name) => (record.tags.find(t => t[0] === name) || [name, ''])[1];
+
+  /** По чему партия считается той же самой: позиция, ходы, игроки, дата и результат. */
+  function gameKey(fen, moves, white, black, date, result) {
+    return [String(fen || '').split(' ').slice(0, 4).join(' '), [].concat(moves).join(' '), white, black, date, result].join('|');
+  }
+  const keyOf = r => gameKey(r.fen, r.moves, tagOf(r, 'White'), tagOf(r, 'Black'), tagOf(r, 'Date'), r.result);
+
+  /**
+   * Что сделает импорт, до того как что-то менять: новые партии, сколько повторов, сколько не поместилось (left)
+   * и сколько самых старых импортированных будет удалено (drop). own: ключи своих сыгранных партий.
+   */
+  function planImport(parsed, imported, own, now) {
+    const seen = new Set([...own, ...imported.map(keyOf)]);
+    const add = [];
+    let duplicates = 0, left = 0;
+    for (const g of parsed) {
+      const record = sanitizeImported({ id: now + add.length, moves: String(g.moves).split(' ').filter(Boolean), fen: g.fen, result: g.result, tags: g.tags });
+      if (!record) continue;
+      const key = keyOf(record);
+      if (seen.has(key)) { duplicates++; continue; }
+      seen.add(key);
+      if (add.length < MAX_IMPORTED) add.push(record); else left++;
+    }
+    return { add, duplicates, left, drop: Math.max(0, imported.length + add.length - MAX_IMPORTED) };
+  }
+
+  const addImported = (imported, add) => [...add, ...imported].slice(0, MAX_IMPORTED);
+
   function sanitizePrefs(raw) {
     const p = isObject(raw) ? raw : {};
     const custom = isObject(p.custom) ? p.custom : {};
@@ -113,6 +152,16 @@
       return clean;
     }
 
+    function imported() {
+      const text = raw('imported');
+      if (text === null) return [];
+      const value = parse(text);
+      if (!Array.isArray(value)) { backup('imported'); return []; }
+      const clean = value.map(sanitizeImported).filter(Boolean);
+      if (clean.length !== value.length) backup('imported');
+      return clean;
+    }
+
     /** Номер для новой партии: счётчик не повторяется, даже если историю обрезали. */
     function nextNumber(list, current) {
       const known = Math.max(0, num(parse(raw('counter')), 0), current ? current.number : 0, ...list.map(r => r.number));
@@ -120,7 +169,7 @@
       return known + 1;
     }
 
-    return { prefs, game, history, nextNumber, save, backup };
+    return { prefs, game, history, imported, nextNumber, save, backup };
   }
 
   /** Добавляет или заменяет запись партии в начале истории, не длиннее MAX_HISTORY. */
@@ -128,7 +177,7 @@
     return [record, ...list.filter(r => r.id !== record.id)].slice(0, MAX_HISTORY);
   }
 
-  const MIRRORED = ['game', 'prefs', 'history', 'counter', 'game.bak', 'prefs.bak', 'history.bak'];
+  const MIRRORED = ['game', 'prefs', 'history', 'imported', 'counter', 'game.bak', 'prefs.bak', 'history.bak', 'imported.bak'];
   const jsonOk = text => { try { JSON.parse(text); return true; } catch (e) { return false; } };
 
   /**
@@ -190,7 +239,7 @@
     };
   }
 
-  const Store = { open, upsert, durable, MIRRORED, sanitizeGame, sanitizeRecord, sanitizePrefs, STYLES, MAX_HISTORY };
+  const Store = { open, upsert, durable, planImport, addImported, gameKey, tagOf, MAX_IMPORTED, MIRRORED, sanitizeGame, sanitizeRecord, sanitizePrefs, STYLES, MAX_HISTORY };
   if (typeof module !== 'undefined') module.exports = Store;
   else root.Store = Store;
 })(this);

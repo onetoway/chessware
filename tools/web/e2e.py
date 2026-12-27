@@ -19,6 +19,12 @@ window.sounds = [];
 window.Audio = function (src) { return { play() { sounds.push(src.replace(/^sounds\/|\.mp3$/g, '')); return Promise.resolve(); } }; };
 window.engine = { mode: 'auto', queue: [], calls: [] };
 window.bridge = { saved: [], copied: [], shared: [], clipboard: '' };
+const post = (path, text) => {
+  const x = new XMLHttpRequest();
+  x.open('POST', path, false);
+  x.send(text);
+  return x.responseText;
+};
 const get = (path, params) => {
   const x = new XMLHttpRequest();
   x.open('GET', path + '?' + new URLSearchParams(params), false);
@@ -30,6 +36,22 @@ window.Android = {
   checkFen: fen => get('/checkFen', { fen }),
   pgn: (fen, moves, date, round, white, black, result, whiteElo, blackElo, timeControl, termination, maiaStyle) =>
     get('/pgn', { fen, moves, date, round, white, black, result, whiteElo, blackElo, timeControl, termination, maiaStyle }),
+  sans: (fen, moves) => get('/sans', { fen, moves }),
+  pgnExport: (fen, moves, tags) => get('/pgnExport', { fen, moves, tags }),
+  openPgn() {   // выбор файла: содержимое задаёт тест; null = человек передумал
+    bridge.opened = (bridge.opened || 0) + 1;
+    setTimeout(() => {
+      if (bridge.file === undefined || bridge.file === null) return;
+      bridge.pending = bridge.fileError ? JSON.stringify({ error: bridge.fileError }) : post('/import', bridge.file);
+      App.onPgnImported();
+    }, 50);
+  },
+  takeImport() {
+    const r = bridge.pending || sessionStorage.getItem('pendingImport') || '';
+    bridge.pending = '';
+    sessionStorage.removeItem('pendingImport');
+    return r;
+  },
   cancelThink() { engine.cancels = (engine.cancels || 0) + 1; },
   think(fen, moves, elo, style, id) {
     engine.calls.push({ fen, moves, elo, style, id });
@@ -537,6 +559,152 @@ def build13_long_game(browser):
     app.move(legal[0])
     app.reload()
     check('и после хода и перезагрузки все ходы на месте', len(app.game()['moves']) == len(moves) + 1, len(app.game()['moves']))
+    app.close()
+
+
+PGN_FILE = """[Event "Клубный турнир"]
+[White "Смирнов"]
+[Black "Orlov <img src=x onerror=window.__xss=1>"]
+[Date "2024.03.05"]
+[Result "1-0"]
+
+1. e4 {дебют} e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0
+
+[White "Broken"]
+[Result "*"]
+
+1. e4 e5 2. Ke3 *
+
+[White "Second"]
+[Black "Player"]
+[Date "1999.??.??"]
+[Result "1/2-1/2"]
+
+1. d4 d5 1/2-1/2
+"""
+
+
+def record(i, **extra):
+    base = {'id': 1765000000000 + i * 86400000, 'number': i, 'moves': ['e2e4', 'e7e5', 'g1f3'], 'fen': '', 'humanWhite': True,
+            'elo': 1500, 'mode': 'maia', 'style': 'balanced', 'result': 'win', 'reason': 'resign', 'time': '5 + 0',
+            'base': 300, 'inc': 0, 'duration': 60000}
+    base.update(extra)
+    return base
+
+
+def build13_history(browser):
+    """История: вкладки, поиск, фильтры, список ходов, удаление с подтверждением."""
+    games = [record(3, elo=1100, result='loss'), record(2, style='aggressive'), record(1, mode='local', result='draw', reason='stalemate')]
+    app = App(browser, storage={'history': games})
+    screen = lambda: app.page.locator('#screen').inner_text()
+    tiles = lambda: app.page.locator('.games .tile').count()
+    app.go('history')
+    check('история: вкладки «Мои» и «Из PGN» со счётчиками', 'Мои · 3' in screen() and 'Из PGN · 0' in screen() and tiles() == 3, screen())
+    search = app.page.locator('#histSearch')
+    search.fill('1100')
+    check('поиск по рейтингу', tiles() == 1, tiles())
+    search.fill('aggres')
+    check('поиск по характеру', tiles() == 1, tiles())
+    search.fill('нет такого')
+    check('поиск без находок объясняет это', tiles() == 0 and 'Ничего не нашлось' in screen(), screen())
+    search.fill('')
+    for value, count in (('win', 1), ('loss', 1), ('draw', 1), ('duo', 1), ('all', 3)):
+        app.go('filter', v=value)
+        check(f'фильтр «{value}»', tiles() == count, tiles())
+    app.shot('history')
+    app.go('filter', v='loss')
+    app.page.locator('.games .tile').first.click()
+    moves = app.page.locator('#moves button')
+    check('просмотр: список ходов в обычной записи', moves.all_inner_texts() == ['e4', 'e5', 'Nf3'], moves.all_inner_texts())
+    check('просмотр своей партии открывается в конце', 'Полуход 3 из 3' in app.status(), app.status())
+    moves.nth(0).click()
+    check('нажатие на ход переходит к нему', 'Полуход 1 из 3' in app.status() and 'on' in (moves.nth(0).get_attribute('class') or ''), app.status())
+    app.shot('replay')
+    app.go('delete')
+    check('удаление спрашивает подтверждение', 'Удалить партию?' in app.modal())
+    app.act('no')
+    check('отказ ничего не удаляет', len(app.history()) == 3 and 'Полуход' in app.status())
+    app.go('delete')
+    app.act('yes')
+    check('после подтверждения партия удалена и открыт список', len(app.history()) == 2 and 'Последние партии' in screen(), app.history())
+    check('фильтр после возврата сохранён', tiles() == 0 and 'Ничего не нашлось' in screen(), screen())
+    app.reload()
+    check('удалённая партия не возвращается из файла', len(app.history()) == 2)
+    app.close()
+
+
+def build13_import(browser):
+    app = App(browser, storage={'history': [record(1)]})
+    screen = lambda: app.page.locator('#screen').inner_text()
+    app.start('w', 0)
+    app.exchange('e2e4', 'e7e5')
+    active = app.game()
+    app.go('home')
+    app.go('history')
+    app.go('import')
+    app.run(500)
+    check('выбор файла отменён: ничего не происходит', app.js('bridge.opened') == 1 and app.modal() == '')
+    app.js('t => { bridge.file = t; }', PGN_FILE)
+    app.go('import')
+    app.run(500)
+    text = app.modal()
+    check('перед импортом видно, что будет: новых 2, одна не прочитана с причиной',
+          'Новых партий: 2' in text and 'Не удалось прочитать: 1' in text and 'Ke3' in text, text)
+    app.shot('import')
+    check('причины ошибок выровнены без маркеров списка', app.js("getComputedStyle(document.querySelector('#modal ul')).listStyleType") == 'none'
+          and app.js("getComputedStyle(document.querySelector('#modal ul')).paddingLeft") == '0px')
+    app.act('cancel')
+    check('отмена импорта ничего не меняет', not app.stored('imported'))
+    app.go('import')
+    app.run(500)
+    app.act('import')
+    check('после импорта открыта вкладка «Из PGN» с двумя партиями', 'Из PGN · 2' in screen() and app.page.locator('.games .tile').count() == 2, screen())
+    check('имена из файла показаны как текст, а не как разметка', '<img src=x' in screen() and app.js('window.__xss') is None
+          and app.page.locator('.games img').count() == 0)
+    check('дата из файла', '05.03.2024' in screen() and '1999' in screen(), screen())
+    check('свои партии на месте', len(app.history()) == 2 or len(app.history()) == 1, len(app.history()))
+    app.page.locator('#histSearch').fill('клубный')
+    check('поиск по турниру', app.page.locator('.games .tile').count() == 1)
+    app.page.locator('#histSearch').fill('')
+    app.go('filter', v='1/2-1/2')
+    check('фильтр ничьих среди импортированных', app.page.locator('.games .tile').count() == 1 and 'Second' in screen())
+    app.go('filter', v='all')
+    app.page.locator('.games .tile').first.click()
+    brand = app.page.locator('.brand').inner_text()
+    check('просмотр импортированной: имена, начало партии', 'Смирнов' in brand.replace('СМИРНОВ', 'Смирнов') and 'Полуход 0 из 7' in app.status(), brand + ' | ' + app.status())
+    app.go('next')
+    check('вперёд на полуход', 'Полуход 1 из 7' in app.status())
+    app.go('last')
+    check('в конец', 'Полуход 7 из 7' in app.status() and app.page.locator('#moves button').last.inner_text() == 'Qxf7#')
+    app.shot('replay-imported')
+    app.go('pgn')
+    pgn = app.page.locator('#pgn').input_value()
+    check('PGN импортированной партии хранит заголовки файла', '[Event "Клубный турнир"]' in pgn and '[White "Смирнов"]' in pgn and pgn.rstrip().endswith('1-0'), pgn)
+    app.act('close')
+    app.go('history')
+    app.go('import')
+    app.run(500)
+    check('повторный импорт того же файла: всё уже есть', 'Новых партий: 0' in app.modal() and 'Уже есть: 2' in app.modal(), app.modal())
+    app.act('cancel')
+    check('игра, что шла, не изменилась', app.game() == active or app.game()['moves'] == active['moves'], app.game())
+    app.page.locator('.games .tile').first.click()
+    app.go('delete')
+    app.act('yes')
+    check('импортированная партия удаляется', len(app.stored('imported')) == 1 and 'Из PGN · 1' in screen())
+
+    app.js("bridge.fileError = 'Файл больше 2 МБ'")
+    app.go('import')
+    app.run(500)
+    check('слишком большой файл: понятное сообщение', 'больше 2 МБ' in app.page.locator('#toast').inner_text())
+    app.js('t => { bridge.fileError = null; bridge.file = t; }', 'это не PGN вовсе')
+    app.go('import')
+    app.run(500)
+    check('не PGN: объяснение вместо падения', 'Новых партий: 0' in app.modal() and 'Не удалось прочитать: 1' in app.modal(), app.modal())
+    app.act('cancel')
+    # приложение пересоздали, пока читался файл: результат не теряется
+    app.js("""() => sessionStorage.setItem('pendingImport', JSON.stringify({ games: [{ tags: [['White', 'Late']], fen: '', moves: 'c2c4', result: '*' }], failed: 0, errors: [] }))""")
+    app.reload()
+    check('после перезапуска страницы импорт предлагается снова', 'Новых партий: 1' in app.modal(), app.modal())
     app.close()
 
 
@@ -1433,7 +1601,7 @@ def build12_old_webview(browser):
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     groups = [clocks, endings, fen_import, pgn_export, custom_time, maia_failures, storage_and_history,
-              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable, build12_look, build12_look_in_game, build12_licenses, build12_legibility, build12_old_webview, build13_cancel, build13_long_game, build13_save_failures]
+              board_basics, local_game, handoff_screen, maia_styles, editor, build10_regressions, layouts, layouts_build9, build11_durable, build12_look, build12_look_in_game, build12_licenses, build12_legibility, build12_old_webview, build13_cancel, build13_long_game, build13_save_failures, build13_history, build13_import]
     wanted = sys.argv[1:]
     for group in groups:
         if wanted and group.__name__ not in wanted:

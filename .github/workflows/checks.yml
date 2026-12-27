@@ -63,7 +63,7 @@ jobs:
           # Maven Central иногда отвечает 429 машинам GitHub: тогда тот же файл берётся с зеркала Google
           curl -L --fail --retry 2 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "$ORT_JAR_URL" ||
             curl -L --fail --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/ort.jar "${ORT_JAR_URL/repo1.maven.org/maven-central.storage-download.googleapis.com}"
-          javac -encoding UTF-8 -cp /tmp/ort.jar -d /tmp/out $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/Maia.java $SRC/Style.java $SRC/ModelFile.java $SRC/Thinker.java $SRC/StateStore.java tools/*.java
+          javac -encoding UTF-8 -cp /tmp/ort.jar -d /tmp/out $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/PgnImport.java $SRC/Maia.java $SRC/Style.java $SRC/ModelFile.java $SRC/Thinker.java $SRC/StateStore.java tools/*.java
           java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.ChessTest
 
       - name: Сверка с python-chess
@@ -80,7 +80,7 @@ jobs:
         run: |
           pip install playwright
           playwright install --with-deps chromium
-          javac -encoding UTF-8 -d /tmp/dev $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java tools/web/DevServer.java
+          javac -encoding UTF-8 -d /tmp/dev $SRC/Chess.java $SRC/Rules.java $SRC/Pgn.java $SRC/PgnImport.java tools/web/DevServer.java
           java -cp /tmp/dev DevServer app/src/main/assets/web &
           sleep 2
           python3 tools/web/e2e.py
