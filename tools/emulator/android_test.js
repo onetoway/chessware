@@ -284,9 +284,19 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
       await toHome();
       return;
     }
-    await tapNode(found);
-    for (let i = 0; i < 10 && !ours(); i++) await sleep(1000);
-    check('после выбора файла приложение на экране', ours());
+    // на API 30 первое нажатие не закрыло диалог: даём списку устояться, берём свежие координаты и повторяем,
+    // каждый раз записывая в журнал, что нажимали и что было на экране
+    for (let attempt = 1; attempt <= 3 && !ours(); attempt++) {
+      await sleep(2000);
+      all = nodes();
+      const target = all.find(n => n.includes(`text="${file}"`));
+      if (!target) break;
+      console.log(`нажимаем (попытка ${attempt}): ${target.slice(0, 300)}`);
+      await tapNode(target);
+      for (let i = 0; i < 5 && !ours(); i++) await sleep(1000);
+    }
+    const seen = ours() ? '' : nodes().map(n => (/(?:text|content-desc)="([^"]+)"/.exec(n) || [])[1]).filter(Boolean).join(' | ');
+    check('после выбора файла приложение на экране', ours(), seen.slice(0, 600));
     await reconnect();
     await until('окно импорта', "!document.getElementById('modal').hidden && document.getElementById('modal').textContent.includes('Импорт PGN')", 30);
     const modal = await evaluate("document.getElementById('modal').textContent");
