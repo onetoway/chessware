@@ -94,6 +94,10 @@ jobs:
       - name: Характеры Maia на настоящей модели
         run: java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.StyleReport app/src/main/assets/maia3.onnx
 
+      # Только отчёт: сравнивает варианты настроек ONNX Runtime; падает, лишь если не работают рабочие настройки.
+      - name: Замер настроек ONNX Runtime на настоящей модели
+        run: java -Dstdout.encoding=UTF-8 -cp /tmp/out:/tmp/ort.jar com.khaos.maiachess.PerfBench app/src/main/assets/maia3.onnx
+
       - name: Собрать APK
         run: gradle assembleDebug --no-daemon
 

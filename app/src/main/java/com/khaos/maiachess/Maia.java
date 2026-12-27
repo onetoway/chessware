@@ -24,16 +24,26 @@ public final class Maia implements AutoCloseable {
 
     public Maia(String modelPath, int threads) throws OrtException {
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-            options.setIntraOpNumThreads(threads);
-            // План выделения памяти под известные формы тензоров держал лишние ~270 МБ резидентной памяти
-            // без выигрыша по скорости (замер на эмуляторе, медиана ответа та же). Арену CPU не трогаем:
-            // без неё ответ медленнее на ~40 %.
-            options.setMemoryPatternOptimization(false);
-            // На fp16-модели слияние LayerNorm в ONNX Runtime роняет процесс (SIGSEGV),
-            // поэтому оптимизации графа выключены.
-            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT);
+            configure(options, threads);
             session = env.createSession(modelPath, options);
         }
+    }
+
+    /** Готовые настройки сессии: этим пользуется замерялка, чтобы сравнивать варианты с рабочими настройками. */
+    Maia(String modelPath, OrtSession.SessionOptions options) throws OrtException {
+        session = env.createSession(modelPath, options);
+    }
+
+    /** Рабочие настройки ONNX Runtime приложения. */
+    static void configure(OrtSession.SessionOptions options, int threads) throws OrtException {
+        options.setIntraOpNumThreads(threads);
+        // План выделения памяти под известные формы тензоров держал лишние ~270 МБ резидентной памяти
+        // без выигрыша по скорости (замер на эмуляторе, медиана ответа та же). Арену CPU не трогаем:
+        // без неё ответ медленнее на ~40 %.
+        options.setMemoryPatternOptimization(false);
+        // На fp16-модели слияние LayerNorm в ONNX Runtime роняет процесс (SIGSEGV),
+        // поэтому оптимизации графа выключены.
+        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT);
     }
 
     /** 64 поля x 12 каналов: PNBRQK того, кто ходит, затем PNBRQK соперника. */
