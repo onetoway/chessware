@@ -827,6 +827,8 @@ def board_basics(browser):
         app.exchange(mine, reply)
     app.move('b7a8')
     check('выбор фигуры превращения', app.page.locator('.promo button').count() == 4)
+    check('кнопки превращения названы для экранного диктора',
+          app.js("[...document.querySelectorAll('.promo button')].map(b => b.getAttribute('aria-label')).join()") == 'Ферзь,Ладья,Слон,Конь')
     app.act('n')
     check('превращение в коня', app.game()['moves'][-1] == 'b7a8n')
     app.run(700)

@@ -587,7 +587,7 @@
     if (chosen.length === 1) { play(chosen[0]); return; }
     if (chosen.length > 1) {
       const base = chosen[0].slice(0, 4);
-      openModal(`<h2>Превращение</h2><div class="promo">${['q', 'r', 'b', 'n'].map(p => `<button data-a="${p}">${pieceImg(mine ? p.toUpperCase() : p)}</button>`).join('')}</div>`,
+      openModal(`<h2>Превращение</h2><div class="promo">${[['q', 'Ферзь'], ['r', 'Ладья'], ['b', 'Слон'], ['n', 'Конь']].map(([p, name]) => `<button data-a="${p}" aria-label="${name}">${pieceImg(mine ? p.toUpperCase() : p)}</button>`).join('')}</div>`,
         { q: () => play(base + 'q'), r: () => play(base + 'r'), b: () => play(base + 'b'), n: () => play(base + 'n') });
       return;
     }

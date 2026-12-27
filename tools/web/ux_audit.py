@@ -20,12 +20,12 @@ BRIDGE = SRC.split('BRIDGE = r"""')[1].split('"""')[0]
 URL = os.environ['URL']
 PGN_FILE = SRC.split('PGN_FILE = """')[1].split('"""')[0]
 
-SIZES = [(320, 568), (360, 640), (390, 844), (412, 915), (768, 1024), (844, 390), (1024, 768)]
+SIZES = [(320, 568), (360, 640), (390, 844), (412, 915), (768, 1024), (844, 390), (1024, 768), (390, 420)]   # последний: разделённый экран
 MIN_TARGET = 40          # px: минимум для нажимаемого элемента (рекомендация Android 48 dp, берём с запасом на плотность)
 
 MEASURE = r"""
 () => {
-  const out = { overflowX: document.documentElement.scrollWidth > innerWidth + 1, small: [], outside: [], clipped: [] };
+  const out = { overflowX: document.documentElement.scrollWidth > innerWidth + 1, small: [], outside: [], clipped: [], unnamed: [] };
   const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]'); };
   const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').join('.') : '')
@@ -33,6 +33,7 @@ MEASURE = r"""
   for (const e of document.querySelectorAll('button, input, textarea, [data-go]')) {
     if (!vis(e) || e.closest('.hero') || e.matches('.sq')) continue;
     const r = e.getBoundingClientRect();
+    if (e.tagName === 'BUTTON' && !(e.getAttribute('aria-label') || e.textContent.trim() || e.querySelector('img[alt]:not([alt=""])'))) out.unnamed.push(name(e));
     if (e.matches('.retry')) continue;   // низкая строка, область нажатия расширена ::after до 46 px
     if (e.matches('.pal') && innerWidth < 360) continue;   // плотная палитра 7×2: на 320 px клетка 35 px, осознанно
     if (Math.min(r.width, r.height) < %d) out.small.push({ el: name(e), w: Math.round(r.width), h: Math.round(r.height), text: (e.innerText || e.getAttribute('aria-label') || '').slice(0, 20) });
@@ -44,7 +45,7 @@ MEASURE = r"""
     const s = getComputedStyle(e);
     if (e.children.length === 0 && e.innerText && e.scrollWidth > e.clientWidth + 1 && s.overflow !== 'visible') out.clipped.push(name(e) + ' «' + e.innerText.slice(0, 24) + '»');
   }
-  out.small = out.small.slice(0, 12); out.outside = [...new Set(out.outside)].slice(0, 8); out.clipped = [...new Set(out.clipped)].slice(0, 8);
+  out.unnamed = [...new Set(out.unnamed)].slice(0, 8); out.small = out.small.slice(0, 12); out.outside = [...new Set(out.outside)].slice(0, 8); out.clipped = [...new Set(out.clipped)].slice(0, 8);
   return out;
 }
 """ % MIN_TARGET
@@ -58,9 +59,25 @@ def measure(page, size, where):
     if m['overflowX']:
         findings.append(('ошибка', label, 'горизонтальная прокрутка'))
     for key, title, level in [('small', 'мелкий элемент', 'ошибка'), ('outside', 'вылезает за экран', 'ошибка'),
-                              ('clipped', 'обрезанный текст', 'замечание')]:
+                              ('clipped', 'обрезанный текст', 'замечание'), ('unnamed', 'кнопка без имени для диктора', 'ошибка')]:
         for item in m[key]:
             findings.append((level, label, f'{title}: {json.dumps(item, ensure_ascii=False)}'))
+
+
+def game_layout(page, size, where):
+    """Партия: доска не меньше 200 px, строки игроков и кнопки не наезжают на неё и не уходят за экран."""
+    m = page.evaluate("""(() => { const r = s => document.querySelector(s).getBoundingClientRect();
+        const b = r('#board'), over = s => { const o = r(s); return o.left < b.right - 1 && o.right > b.left + 1 && o.top < b.bottom - 1 && o.bottom > b.top + 1; };
+        return { side: Math.round(b.width), over: ['#top', '#bottom', '#status', '.nav', '.bar'].filter(over),
+          below: ['#top', '#bottom', '.nav'].filter(s => r(s).bottom > innerHeight + 1),
+          gap: Math.round(r('#bottom .clock').right - b.right) }; })()""")
+    label = f'{size[0]}x{size[1]} {where}'
+    if m['side'] < 200:
+        findings.append(('ошибка', label, f"доска всего {m['side']} px"))
+    if m['over'] or m['below']:
+        findings.append(('ошибка', label, f"наезжает на доску: {m['over']}, ниже экрана: {m['below']}"))
+    if size[0] > size[1] and size[1] > 600 and m['gap'] > 40:
+        findings.append(('ошибка', label, f"часы на {m['gap']} px в стороне от доски"))
 
 
 def run(browser, size):
@@ -77,6 +94,10 @@ def run(browser, size):
     page.reload()
     click = lambda sel: page.locator(sel).first.click()
     measure(page, size, 'главная')
+    cut = page.evaluate("""(() => { const h = document.querySelector('.hero'); if (!h) return 0; const b = h.getBoundingClientRect().bottom;
+        return Math.round(Math.max(0, ...[...h.querySelectorAll('img')].map(i => i.getBoundingClientRect().bottom - b))); })()""")
+    if cut > 2:
+        findings.append(('ошибка', f'{size[0]}x{size[1]} главная', f'фигуры на картинке обрезаны снизу на {cut} px'))
     # Build 12: настройки, внешний вид, о приложении, лицензии
     click('#screen [data-go=settings]')
     measure(page, size, 'настройки')
@@ -111,10 +132,19 @@ def run(browser, size):
     page.locator('#modal [data-a=cancel]').click()
     click('[data-go=start]')
     measure(page, size, 'партия вдвоём')
+    game_layout(page, size, 'партия вдвоём')
     page.locator('#board [data-s="12"]').click()
     page.locator('#board [data-s="28"]').click()
     measure(page, size, 'передача устройства')
     page.locator('#ready').click()
+    game_layout(page, size, 'партия после хода')
+    page.evaluate("document.body.classList.add('unsaved')")
+    game_layout_unsaved = page.evaluate("Math.round(document.getElementById('board').getBoundingClientRect().width)")
+    if game_layout_unsaved < 160:
+        findings.append(('ошибка', f'{size[0]}x{size[1]} партия с предупреждением', f'доска всего {game_layout_unsaved} px'))
+    if page.evaluate("document.querySelector('.nav').getBoundingClientRect().bottom > innerHeight + 1"):
+        findings.append(('ошибка', f'{size[0]}x{size[1]} партия с предупреждением', 'кнопки ниже экрана'))
+    page.evaluate("document.body.classList.remove('unsaved')")
     click('[data-go=menu]')
     measure(page, size, 'меню партии')
     page.locator('#modal [data-a=close]').click()
