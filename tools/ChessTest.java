@@ -864,6 +864,10 @@ public final class ChessTest {
             int[] computed = {0};
             t.think(ex, first30, p, "", "", 1500, "balanced", 100);
             await(first30.entered);
+            // рабочий поток придержан, пока не придут все запросы: иначе на загруженной машине он успевает посчитать
+            // промежуточный, пока тот ещё последний, и это не ошибка очереди
+            java.util.concurrent.CountDownLatch burst = new java.util.concurrent.CountDownLatch(1);
+            ex.execute(() -> await(burst));
             for (int i = 101; i <= 150; i++) {
                 t.think(ex, new Thinker.Engine() {
                     @Override
@@ -877,9 +881,10 @@ public final class ChessTest {
                     }
                 }, p, "", "", 1500, "balanced", i);
             }
+            burst.countDown();
             drain(ex);
             check("Maia: из 50 запросов подряд считается и отвечает только нужный",
-                    computed[0] <= 2 && p.got.get(p.got.size() - 1).equals("move 150 e2e4") && p.got.size() <= computed[0],
+                    computed[0] == 1 && p.got.equals(java.util.List.of("move 150 e2e4")),
                     computed[0] + " " + p.got);
 
             // отмена прерывает идущий расчёт: новым запросом, страницей, отменой и закрытием

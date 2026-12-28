@@ -284,21 +284,41 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
       await toHome();
       return;
     }
-    // на API 30 диалог открывается плиткой, и нажатие по подписи под значком не выбирает файл:
-    // переключаем на список, берём свежие координаты и записываем в журнал, что нажимали
-    for (let attempt = 1; attempt <= 3 && !ours(); attempt++) {
+    // на API 30 обычное нажатие по подписи файла не выбирает его, а на 34 и 36 выбирает. Причина неизвестна:
+    // пробуем по очереди разные способы, в журнале видно, какой сработал
+    const ways = [
+      ['нажатие по подписи', (x, y) => shell('input', 'tap', x, y)],
+      ['нажатие с удержанием 150 мс', (x, y) => shell('input', 'swipe', x, y, x, y, '150')],
+      ['нажатие в середину строки', (x, y, width) => shell('input', 'tap', String(Math.round(width / 2)), y)],
+      ['нажатие по значку слева', (x, y) => shell('input', 'tap', '36', y)],
+    ];
+    for (let i = 0; i < ways.length && !ours(); i++) {
       await sleep(2000);
       const listView = nodes().find(n => /(text|content-desc)="(List view|Список)"/.test(n));
       if (listView) await tapNode(listView);
       all = nodes();
       const target = all.find(n => n.includes(`text="${file}"`));
       if (!target) break;
-      console.log(`нажимаем (попытка ${attempt}${listView ? ', после переключения на список' : ''}): ${/bounds="[^"]+"/.exec(target)[0]}`);
-      await tapNode(target);
-      for (let i = 0; i < 5 && !ours(); i++) await sleep(1000);
+      const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(target).slice(1).map(Number);
+      const width = Number((/bounds="\[0,0\]\[(\d+),\d+\]"/.exec(all[0]) || [])[1] || 320);
+      console.log(`выбираем файл: ${ways[i][0]}, подпись ${b.join(',')}, ширина экрана ${width}`);
+      ways[i][1](String(Math.round((b[0] + b[2]) / 2)), String(Math.round((b[1] + b[3]) / 2)), width);
+      for (let j = 0; j < 6 && !ours(); j++) await sleep(1000);
     }
-    const seen = ours() ? '' : nodes().map(n => (/(?:text|content-desc)="([^"]+)"/.exec(n) || [])[1]).filter(Boolean).join(' | ');
-    check('после выбора файла приложение на экране', ours(), seen.slice(0, 600));
+    let seen = '';
+    if (!ours()) {
+      // диагностика в журнал: элементы диалога, события системы и снимок экрана (артефакты из CI доступны не всем)
+      const attr = (n, name) => (new RegExp(` ${name}="([^"]*)"`).exec(n) || [])[1] || '';
+      for (const n of nodes()) {
+        console.log(`  узел ${attr(n, 'class').split('.').pop()} "${attr(n, 'text') || attr(n, 'content-desc')}" `
+          + `clickable=${attr(n, 'clickable')} enabled=${attr(n, 'enabled')} selected=${attr(n, 'selected')} ${attr(n, 'bounds')}`);
+      }
+      console.log(shell('logcat', '-d', '-t', '600').split('\n').filter(l => /documentsui|InputDispatcher|PickActivity/i.test(l)).slice(-25).join('\n'));
+      shell('screencap', '-p', '/sdcard/picker.png');
+      console.log('СНИМОК-BASE64 ' + shell('base64', '/sdcard/picker.png').replace(/\s+/g, ''));
+      seen = 'элементы и снимок экрана выше';
+    }
+    check('после выбора файла приложение на экране', ours(), seen);
     await reconnect();
     await until('окно импорта', "!document.getElementById('modal').hidden && document.getElementById('modal').textContent.includes('Импорт PGN')", 30);
     const modal = await evaluate("document.getElementById('modal').textContent");
