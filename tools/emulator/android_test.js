@@ -284,25 +284,36 @@ const { ours, press, launch, reconnect, click, sq, tap, stored, SCREEN, OVERLAY,
       await toHome();
       return;
     }
-    // на API 30 обычное нажатие по подписи файла не выбирает его, а на 34 и 36 выбирает. Причина неизвестна:
-    // пробуем по очереди разные способы, в журнале видно, какой сработал
+    // на API 30 `input tap` отдаёт касание с типом инструмента UNKNOWN: кнопки его принимают, а список файлов
+    // системного диалога, судя по всему, пропускает (на 34 и 36 тип уже «палец», и файл выбирается сразу).
+    // Поэтому дальше касание через консоль эмулятора, оно приходит как настоящее, и запасной путь с клавиатуры
+    const bounds = node => /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
     const ways = [
-      ['нажатие по подписи', (x, y) => shell('input', 'tap', x, y)],
-      ['нажатие с удержанием 150 мс', (x, y) => shell('input', 'swipe', x, y, x, y, '150')],
-      ['нажатие в середину строки', (x, y, width) => shell('input', 'tap', String(Math.round(width / 2)), y)],
-      ['нажатие по значку слева', (x, y) => shell('input', 'tap', '36', y)],
+      ['нажатие через adb input', (x, y) => shell('input', 'tap', x, y)],
+      ['касание пальцем через консоль эмулятора', async (x, y) => {
+        console.log('  консоль эмулятора: ' + adb('emu', 'event', 'mouse', x, y, '0', '1').trim());
+        await sleep(100);
+        adb('emu', 'event', 'mouse', x, y, '0', '0');
+      }],
+      ['клавиатурой: фокус на файл и Enter', async (x, y) => {
+        for (let k = 0; k < 12; k++) {
+          shell('input', 'keyevent', 'KEYCODE_DPAD_DOWN');
+          const focused = nodes().filter(n => n.includes('focused="true"')).map(bounds);
+          // фокус должен стоять на строке с файлом, а не на всём списке
+          if (focused.some(f => f[1] <= y && y <= f[3] && f[3] - f[1] < 100)) return shell('input', 'keyevent', 'KEYCODE_ENTER');
+        }
+        console.log('  фокус до файла не дошёл');
+      }],
     ];
     for (let i = 0; i < ways.length && !ours(); i++) {
       await sleep(2000);
       const listView = nodes().find(n => /(text|content-desc)="(List view|Список)"/.test(n));
       if (listView) await tapNode(listView);
-      all = nodes();
-      const target = all.find(n => n.includes(`text="${file}"`));
+      const target = nodes().find(n => n.includes(`text="${file}"`));
       if (!target) break;
-      const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(target).slice(1).map(Number);
-      const width = Number((/bounds="\[0,0\]\[(\d+),\d+\]"/.exec(all[0]) || [])[1] || 320);
-      console.log(`выбираем файл: ${ways[i][0]}, подпись ${b.join(',')}, ширина экрана ${width}`);
-      ways[i][1](String(Math.round((b[0] + b[2]) / 2)), String(Math.round((b[1] + b[3]) / 2)), width);
+      const b = bounds(target);
+      console.log(`выбираем файл: ${ways[i][0]}, подпись ${b.join(',')}`);
+      await ways[i][1](String(Math.round((b[0] + b[2]) / 2)), String(Math.round((b[1] + b[3]) / 2)));
       for (let j = 0; j < 6 && !ours(); j++) await sleep(1000);
     }
     let seen = '';
