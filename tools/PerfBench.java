@@ -1,5 +1,6 @@
 package com.khaos.maiachess;
 
+import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 
@@ -67,6 +68,9 @@ public final class PerfBench {
             positions.add(Rules.replay("", String.join(" ", Arrays.copyOf(moves, n))).position());
         }
         long started = System.nanoTime();
+        // сначала окружение: вариант, переписывающий уже заданный параметр, пишет предупреждение в журнал ONNX,
+        // а без окружения журнала ещё нет и процесс падает с кодом 134
+        OrtEnvironment.getEnvironment();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             Maia.configure(options, threads());
             new ArrayList<>(variants().values()).get(variant).apply(options);
