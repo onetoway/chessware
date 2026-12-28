@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 public final class PgnImport {
     static final int MAX_BYTES = 2 * 1024 * 1024;
     static final int MAX_PLIES = 1000;
+    static final int MAX_GAMES = 1000;   // файл из сотен тысяч мини-партий не должен раздувать память
     private static final int MAX_TAGS = 30, MAX_TAG_VALUE = 200, MAX_ERRORS = 20;
 
     private static final Pattern MOVE_NUMBER = Pattern.compile("^\\d+\\s*(\\.+|…)");
@@ -105,9 +106,9 @@ public final class PgnImport {
     public static Result parse(String text) {
         Result result = new Result();
         Game game = new Game();
-        int depth = 0, length = text.length();
+        int depth = 0, length = text.length(), i = 0;
         Matcher tag = TAG.matcher(text);
-        for (int i = 0; i < length; ) {
+        for (; i < length && result.games.size() < MAX_GAMES; ) {
             char c = text.charAt(i);
             boolean lineStart = i == 0 || text.charAt(i - 1) == '\n';
             if (Character.isWhitespace(c) || c == '\uFEFF') {
@@ -158,7 +159,13 @@ public final class PgnImport {
                 if (game.words.size() <= MAX_PLIES) game.words.add(word);
             }
         }
-        finish(result, game, null);
+        if (result.games.size() < MAX_GAMES) {
+            finish(result, game, null);
+        } else {
+            boolean more = false;
+            for (int k = i; k < length; k++) if (!Character.isWhitespace(text.charAt(k))) { more = true; break; }
+            if (more) result.errors.add("в файле больше " + MAX_GAMES + " партий: разобраны первые " + MAX_GAMES);
+        }
         return result;
     }
 

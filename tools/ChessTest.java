@@ -730,6 +730,16 @@ public final class ChessTest {
         r = read(endless.toString());
         check("импорт: неправдоподобно длинная партия отклоняется", r.games.isEmpty() && r.errors.get(0).contains("длинная"), r.errors.toString());
 
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < PgnImport.MAX_GAMES + 5; i++) many.append("1. e4 *\n");
+        r = read(many.toString());
+        check("импорт: число партий в файле ограничено", r.games.size() == PgnImport.MAX_GAMES
+                && r.errors.get(r.errors.size() - 1).contains("больше " + PgnImport.MAX_GAMES), r.errors.toString());
+        StringBuilder exact = new StringBuilder();
+        for (int i = 0; i < PgnImport.MAX_GAMES; i++) exact.append("1. e4 *\n");
+        r = read(exact.toString());
+        check("импорт: ровно лимит партий — без предупреждения", r.games.size() == PgnImport.MAX_GAMES && r.errors.isEmpty(), r.errors.toString());
+
         byte[] cp1251 = "[White \"Петров\"]\n\n1. e4 *".getBytes(java.nio.charset.Charset.forName("windows-1251"));
         check("импорт: старая русская кодировка", read(PgnImport.decode(cp1251)).games.get(0).tag("White").equals("Петров"));
         byte[] utf = "[White \"Петров\"]\n\n1. e4 *".getBytes(java.nio.charset.StandardCharsets.UTF_8);
